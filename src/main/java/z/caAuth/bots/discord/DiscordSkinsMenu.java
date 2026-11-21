@@ -448,10 +448,11 @@ public class DiscordSkinsMenu {
     }
 
     private List<ActionRow> rows(List<Button> buttons) {
-        return rows(buttons, ROW_SIZE);
+        return rows(buttons, botMessages.skins.layout.discordActionsPerRow);
     }
 
     private List<ActionRow> rows(List<Button> buttons, int perRow) {
+        perRow=Math.max(1,Math.min(5,perRow));
         List<ActionRow> rows = new ArrayList<>();
         for (int i = 0; i < buttons.size() && rows.size() < MAX_ROWS; i += perRow) {
             rows.add(ActionRow.of(buttons.subList(i, Math.min(i + perRow, buttons.size()))));

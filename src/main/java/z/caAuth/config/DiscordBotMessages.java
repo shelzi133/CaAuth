@@ -493,13 +493,13 @@ public class DiscordBotMessages {
 
         public static class EmbedColors extends OkaeriConfig {
             @Comment("Обычные сообщения: меню, инструкции")
-            public String info = "#5865F2";
+            public String info = "#FFC0E4";
             @Comment("Успешные действия")
-            public String success = "#57F287";
+            public String success = "#98fb98";
             @Comment("Ошибки и отказы")
-            public String error = "#ED4245";
+            public String error = "#FF7171";
             @Comment("Предупреждения: подтверждения, блокировка попыток, запрос входа")
-            public String warning = "#FFA500";
+            public String warning = "#FFCF4E";
         }
 
         public static class ButtonStyles extends OkaeriConfig {

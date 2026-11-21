@@ -59,7 +59,7 @@ public class DiscordMessageHandler {
             case BOUND -> {
                 String playerName = resolvePlayerName(result.playerUUID());
                 send(event, EmbedType.SUCCESS, messagesConfig.getDiscordBindingSuccess(playerName));
-                menu.sendMenu(event.getChannel());
+                menu.sendMenu(event.getChannel(), event.getAuthor().getId());
                 roleService.assignRoleAndNicknameIfEnabled(discordId, result.playerUUID(), playerName);
             }
             case INVALID_CODE -> send(event, EmbedType.ERROR, messagesConfig.getDiscordInvalidCode());

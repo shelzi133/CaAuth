@@ -23,6 +23,8 @@ import z.caAuth.config.SkinsConfig;
 import z.caAuth.config.TelegramBotMessages;
 import z.caAuth.login.LoginConfirmationManager;
 import z.caAuth.skins.SkinService;
+import z.caAuth.titul.TitulService;
+import z.caAuth.reports.ReportService;
 
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
@@ -40,6 +42,8 @@ public class BotManager {
         FAILED
     }
 
+    private static final long TELEGRAM_STOP_TIMEOUT_MS = 2_000;
+
     private final JavaPlugin plugin;
     private final AuthConfig authConfig;
     private final MainConfig mainConfig;
@@ -54,6 +58,8 @@ public class BotManager {
     private final SkinsConfig skinsConfig;
     private final SkinsBotMessages skinsBot;
     private final BankService bankService;
+    private final TitulService titulService;
+    private final ReportService reports;
 
     private final ReentrantLock discordLock = new ReentrantLock();
     private final ReentrantLock telegramLock = new ReentrantLock();
@@ -66,8 +72,10 @@ public class BotManager {
                       TelegramBotMessages telegramBotMessages, DiscordBotMessages discordBotMessages,
                       RolesConfig rolesConfig, BindingService bindingService, PasswordService passwordService,
                       TwinkService twinkService, MainConfig mainConfig, SkinService skinService, SkinsConfig skinsConfig,
-                      SkinsBotMessages skinsBot, BankService bankService) {
+                      SkinsBotMessages skinsBot, BankService bankService, TitulService titulService, ReportService reports) {
         this.bankService = bankService;
+        this.titulService = titulService;
+        this.reports = reports;
         this.plugin = plugin;
         this.authConfig = authConfig;
         this.loginConfirmationManager = loginConfirmationManager;
@@ -88,8 +96,8 @@ public class BotManager {
             plugin.getLogger().severe("Модуль auth выключен");
             return;
         }
-        startWithRetry(BindingType.DISCORD);
-        startWithRetry(BindingType.TELEGRAM);
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> startWithRetry(BindingType.DISCORD));
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> startWithRetry(BindingType.TELEGRAM));
     }
 
     private void startWithRetry(BindingType platform) {
@@ -243,9 +251,10 @@ public class BotManager {
                     loginConfirmationManager,
                     authConfig.bots.discord.token,
                     authConfig.bots.discord.guildId,
-                    authConfig, skinService, skinsConfig, skinsBot, bankService);
+                    authConfig, skinService, skinsConfig, skinsBot, bankService, titulService, reports.config().captureDiscordEvidence);
             discordBot = bot;
             bot.start();
+            if (bot.isRunning()) bot.attachReports(reports);
             loginConfirmationManager.registerBot(bot);
             if (!bot.isRunning()) {
                 bot.stop();
@@ -280,7 +289,7 @@ public class BotManager {
                         + proxy.host + ":" + proxy.port + " (" + proxy.type + ")");
             }
             TelegramBot bot = new TelegramBot(plugin, bindingService, passwordService, twinkService, telegramBotMessages, loginConfirmationManager,
-                    authConfig.bots.telegram.token, options, skinService, skinsConfig, skinsBot, bankService);
+                    authConfig.bots.telegram.token, options, skinService, skinsConfig, skinsBot, bankService, titulService);
             telegramBot = bot;
             TelegramBotsApi botsApi = new TelegramBotsApi(DefaultBotSession.class);
             telegramBotSession = botsApi.registerBot(bot);
@@ -306,6 +315,7 @@ public class BotManager {
             return;
         }
         try {
+            bot.detachReports();
             bot.stop();
         } catch (Exception e) {
             plugin.getLogger().warning("Ошибка при остановке Discord бота: " + e.getMessage());
@@ -323,14 +333,29 @@ public class BotManager {
         }
         BotSession session = telegramBotSession;
         if (session != null) {
-            try {
-                if (session.isRunning()) {
-                    session.stop();
-                }
-            } catch (Exception e) {
-                plugin.getLogger().warning("Ошибка при остановке Telegram сессии: " + e.getMessage());
-            }
             telegramBotSession = null;
+            Thread stopper = new Thread(() -> stopSession(session), "CaAuth-Telegram-Stop");
+            stopper.setDaemon(true);
+            stopper.start();
+            try {
+                stopper.join(TELEGRAM_STOP_TIMEOUT_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (stopper.isAlive()) {
+                plugin.getLogger().warning("Telegram сессия не остановилась за "
+                        + TELEGRAM_STOP_TIMEOUT_MS + " мс, остановка продолжится в фоне.");
+            }
+        }
+    }
+
+    private void stopSession(BotSession session) {
+        try {
+            if (session.isRunning()) {
+                session.stop();
+            }
+        } catch (Exception e) {
+            plugin.getLogger().warning("Ошибка при остановке Telegram сессии: " + e.getMessage());
         }
     }
 

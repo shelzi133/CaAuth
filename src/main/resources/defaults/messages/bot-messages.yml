@@ -1,0 +1,229 @@
+# Дополнительные кнопки главного меню и их стили.
+controls:
+  notification-style: SECONDARY
+# Кнопки скинов и раскладка общих меню в layout.
+skins:
+  bot:
+    menu-button: 🎭 Скины
+    hub-profile-button: '{slot} · {name}'
+    edit-button: ✏️ Изменить
+    set-button: ➕ Установить
+    delete-button: 🗑 Удалить
+    delete-yes-button: ✅ Да, удалить
+    delete-no-button: ❌ Отмена
+    back-button: ⬅️ Назад
+    hub-button: 🎭 К скинам
+    open-menu-button: 📋 В меню
+    type-nick-button: 👤 По нику
+    type-url-button: 🔗 По ссылке
+    type-png-button: 🖼 PNG-файл
+  discord-buttons:
+    # Кнопка «Скины» в главном меню
+    menu: SECONDARY
+    # Кнопки профилей
+    profile: SUCCESS
+    # Кнопки изменения и выбора способа
+    action: SUCCESS
+    # Кнопки удаления
+    delete: DANGER
+    # Подтверждение удаления
+    confirm: SUCCESS
+    # Кнопки назад и отмены
+    back: SECONDARY
+  layout:
+    discord-actions-per-row: 5
+    discord-twinks-per-row: 5
+    # Discord, главное меню: кнопки по порядку, в одном ряду. Доступно: manage, skins
+    discord-main:
+    - manage
+    - bank
+    - skins
+    - twink
+    # Discord, меню управления аккаунтом: кнопки по порядку. Доступно: unbind, password, twink, back
+    discord-manage:
+    - unbind
+    - password
+    - sync
+    - back
+    # Discord, главное меню: сколько кнопок в ряду (1-5)
+    discord-main-per-row: 5
+    # Discord, меню управления аккаунтом: сколько кнопок в ряду (1-5)
+    discord-manage-per-row: 2
+    # Discord, скины: сколько профилей в ряду (1-5)
+    discord-skins-profiles-per-row: 3
+    # Discord, скины: сколько аккаунтов в ряду при выборе (1-5)
+    discord-skins-accounts-per-row: 2
+    # Telegram, главное меню: кнопки по порядку. Доступно: manage, skins
+    telegram-main:
+    - manage
+    - bank
+    - skins
+    - twink
+    # Telegram, главное меню: сколько кнопок в ряду (1-5)
+    telegram-main-per-row: 2
+    # Telegram, меню управления аккаунтом: кнопки по порядку. Доступно: unbind, password, twink, back
+    telegram-manage:
+    - unbind
+    - password
+    - back
+    # Telegram, меню управления аккаунтом: сколько кнопок в ряду (1-5)
+    telegram-manage-per-row: 1
+    # Telegram, скины: сколько профилей в ряду (1-5)
+    telegram-skins-profiles-per-row: 2
+    # Telegram, скины: сколько аккаунтов в ряду при выборе (1-5)
+    telegram-skins-accounts-per-row: 1
+bank:
+  menu-button: 💳 Банк
+  transfer-button: 💸 Перевести АР
+  confirm-yes-button: ✅ Перевести
+  confirm-no-button: ❌ Отмена
+  discord-menu-style: SUCCESS
+  discord-transfer-style: PRIMARY
+  discord-yes-style: SUCCESS
+  discord-no-style: DANGER
+titul:
+  discord-buttons-per-row: 5
+  telegram-buttons-per-row: 1
+  discord-page-size: 20
+  telegram-page-size: 30
+  menu-button: 📝 Заявки на титулы ({count})
+  list-button: '#{id} · {player}'
+  accept-button: ✅ Принять
+  reject-button: ❌ Отклонить
+  list-back-button: 📝 К заявкам
+  # Кнопка уведомлений о новых заявках, по умолчанию уведомления выключены
+  notify-on-button: '🔔 Уведомления: вкл'
+  notify-off-button: '🔕 Уведомления: выкл'
+  discord-menu-style: SECONDARY
+  discord-request-style: SECONDARY
+  discord-notify-style: SECONDARY
+  discord-accept-style: SUCCESS
+  discord-reject-style: DANGER
+# Discord: цвета embed в colors, стили кнопок в button-styles.
+discord:
+  login-confirm-button: ✅ Подтвердить вход
+  login-deny-button: ❌ Это не я
+  menu-manage-button: 👤 Аккаунт
+  menu-unbind-button: 🔓 Отвязать аккаунт
+  menu-password-button: 🔑 Сменить пароль
+  menu-twink-button: 👥 Твинки
+  menu-sync-button: 🔄 Синхронизировать ник и роль
+  menu-unbind-yes-button: ✅ Да, отвязать
+  menu-unbind-no-button: ❌ Отмена
+  menu-password-yes-button: ✅ Да, сменить
+  menu-password-no-button: ❌ Отмена
+  menu-back-button: ⬅️ Назад
+  menu-open-button: 📋 В меню
+  menu-twink-add-button: ➕ Добавить твинк
+  menu-twink-delete-button: 🗑 {twink}
+  menu-twink-delete-yes-button: ✅ Да, удалить
+  menu-twink-delete-no-button: ❌ Отмена
+  # Цвета embed-сообщений в формате #RRGGBB
+  colors:
+    # Обычные сообщения: меню, инструкции
+    info: '#FFC0E4'
+    # Успешные действия
+    success: '#98fb98'
+    # Ошибки и отказы
+    error: '#FF7171'
+    # Предупреждения: подтверждения, блокировка попыток, запрос входа
+    warning: '#FFCF4E'
+  # Цвета кнопок: PRIMARY (синий), SECONDARY (серый), SUCCESS (зелёный), DANGER (красный)
+  button-styles:
+    menu-manage: PRIMARY
+    menu-unbind: DANGER
+    menu-password: SECONDARY
+    menu-sync: SUCCESS
+    menu-twink: SECONDARY
+    menu-back: SECONDARY
+    menu-open: PRIMARY
+    menu-twink-add: SUCCESS
+    menu-twink-delete: DANGER
+    menu-twink-delete-yes: DANGER
+    menu-twink-delete-no: SECONDARY
+    menu-unbind-yes: DANGER
+    menu-unbind-no: SECONDARY
+    menu-password-yes: SUCCESS
+    menu-password-no: SECONDARY
+    login-confirm: SUCCESS
+    login-deny: DANGER
+telegram:
+  menu-back-button: ⬅️ Назад
+  menu-open-button: 📋 В меню
+  menu-twink-add-button: ➕ Добавить твинк
+  menu-twink-delete-button: 🗑 {twink}
+  menu-twink-delete-yes-button: ✅ Да, удалить
+  menu-twink-delete-no-button: ❌ Отмена
+  menu-manage-button: ⚙️ Управление аккаунтом
+  menu-unbind-button: 🔓 Отвязать аккаунт
+  menu-password-button: 🔑 Сменить пароль
+  menu-twink-button: 👥 Твинки
+  menu-password-yes-button: ✅ Да, сменить
+  menu-password-no-button: ❌ Отмена
+  menu-unbind-yes-button: ✅ Да, отвязать
+  menu-unbind-no-button: ❌ Отмена
+  login-confirm-button: ✅ Подтвердить вход
+  login-deny-button: ❌ Это не я
+# Жалобы: подписи buttons, цвета, стили, количество кнопок в ряду.
+reports:
+  button-styles:
+    accept: SUCCESS
+    cancel: DANGER
+    reject: DANGER
+    menu: SECONDARY
+    confirm: SUCCESS
+    list: SECONDARY
+    reject-final: DANGER
+    view: SECONDARY
+    ban: DANGER
+    mute: PRIMARY
+  duration-labels: {}
+  # Кнопок в ряду на этапе publication. 0 — использовать общее значение, допустимо 1–5
+  discord-publication-per-row: 3
+  # Кнопок в ряду на этапе submitted. 0 — использовать общее значение, допустимо 1–5
+  discord-submitted-per-row: 0
+  # Кнопок в ряду на этапе list. 0 — использовать общее значение, допустимо 1–5
+  discord-list-per-row: 5
+  # Кнопок в ряду на этапе details. 0 — использовать общее значение, допустимо 1–5
+  discord-details-per-row: 2
+  # Кнопок в ряду на этапе punishment. 0 — использовать общее значение, допустимо 1–5
+  discord-punishment-per-row: 3
+  # Кнопок в ряду на этапе duration. 0 — использовать общее значение, допустимо 1–5
+  discord-duration-per-row: 0
+  # Кнопок в ряду на этапе reason. 0 — использовать общее значение, допустимо 1–5
+  discord-reason-per-row: 0
+  # Кнопок в ряду на этапе confirmation. 0 — использовать общее значение, допустимо 1–5
+  discord-confirmation-per-row: 0
+  # Кнопок в ряду на этапе rejection. 0 — использовать общее значение, допустимо 1–5
+  discord-rejection-per-row: 0
+  # Кнопок в ряду на этапе result. 0 — использовать общее значение, допустимо 1–5
+  discord-result-per-row: 0
+  # Кнопок в ряду на этапе notification. 0 — использовать общее значение, допустимо 1–5
+  discord-notification-per-row: 0
+  # Кнопок в ряду на этапе error. 0 — использовать общее значение, допустимо 1–5
+  discord-error-per-row: 0
+  discord-buttons-per-row: 2
+  discord-action-style: SUCCESS
+  discord-back-style: SECONDARY
+  discord-reject-style: DANGER
+  discord-info-color: '#FFC0E4'
+  discord-success-color: '#98fb98'
+  discord-error-color: '#FF7171'
+  buttons:
+    confirm: ✅ Выдать наказание
+    listItem: '#{id} · {offender} · {status}'
+    back: ⬅️ Назад
+    writeReason: ✏️ Указать причину
+    notifyOn: '🔔 Уведомления: вкл'
+    notifyOff: '🔕 Уведомления: выкл'
+    create: Создать жалобу
+    list: 📜 Жалобы
+    next: Далее
+    previous: Назад
+    accept: Принять
+    reject: Отклонить
+    ban: Бан
+    mute: Мут
+    warn: Предупреждение
+    skip: Без наказания
+    custom: Свой срок

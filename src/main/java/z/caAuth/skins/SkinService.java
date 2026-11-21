@@ -1,14 +1,5 @@
 package z.caAuth.skins;
 
-import net.skinsrestorer.api.SkinsRestorerProvider;
-import net.skinsrestorer.api.connections.model.MineSkinResponse;
-import net.skinsrestorer.api.exception.DataRequestException;
-import net.skinsrestorer.api.exception.MineSkinException;
-import net.skinsrestorer.api.property.InputDataResult;
-import net.skinsrestorer.api.property.SkinIdentifier;
-import net.skinsrestorer.api.property.SkinProperty;
-import net.skinsrestorer.api.property.SkinType;
-import net.skinsrestorer.api.property.SkinVariant;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import z.caAuth.account.AccountManager;
@@ -25,7 +16,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -37,6 +27,9 @@ public class SkinService {
     }
 
     public record Account(UUID uuid, String name) {
+    }
+
+    record SkinData(String skinId, String skinType, String variant, String value, String signature) {
     }
 
     private static final Pattern NICK_PATTERN = Pattern.compile("[A-Za-z0-9_]{3,16}");
@@ -133,12 +126,8 @@ public class SkinService {
             return new Result(Status.INVALID_PNG, null);
         }
         try {
-            MineSkinResponse response = SkinsRestorerProvider.get().getMineSkinAPI().genSkin(png, SkinVariant.CLASSIC);
-            SkinProperty property = response.getProperty();
-            String customId = UUID.randomUUID().toString();
-            SkinsRestorerProvider.get().getSkinStorage().setCustomSkinData(customId, property);
-            return store(owner, slot, SkinSource.PNG, PNG_LABEL, SkinIdentifier.ofCustom(customId), property);
-        } catch (DataRequestException | MineSkinException | RuntimeException e) {
+            return store(owner, slot, SkinSource.PNG, PNG_LABEL, SkinsRestorerHook.fromPng(png));
+        } catch (Exception e) {
             plugin.getLogger().warning("Не удалось загрузить PNG-скин: " + e.getMessage());
             return new Result(Status.ERROR, null);
         }
@@ -153,11 +142,7 @@ public class SkinService {
             return false;
         }
         try {
-            SkinIdentifier identifier = identifierOf(profile);
-            SkinsRestorerProvider.get().getPlayerStorage().setSkinIdOfPlayer(target, identifier);
-            if (online != null) {
-                SkinsRestorerProvider.get().getSkinApplier(Player.class).applySkin(online, identifier);
-            }
+            SkinsRestorerHook.wear(target, online, profile);
             return true;
         } catch (RuntimeException e) {
             plugin.getLogger().warning("Не удалось надеть скин игроку " + target + ": " + e.getMessage());
@@ -167,31 +152,22 @@ public class SkinService {
 
     private Result fromInput(UUID owner, int slot, SkinSource source, String input) {
         try {
-            Optional<InputDataResult> found = SkinsRestorerProvider.get().getSkinStorage().findOrCreateSkinData(input);
-            if (found.isEmpty()) {
+            SkinData data = SkinsRestorerHook.fromInput(input);
+            if (data == null) {
                 return new Result(Status.NOT_FOUND, null);
             }
-            InputDataResult data = found.get();
-            return store(owner, slot, source, input, data.getIdentifier(), data.getProperty());
-        } catch (DataRequestException | MineSkinException | RuntimeException e) {
+            return store(owner, slot, source, input, data);
+        } catch (Exception e) {
             plugin.getLogger().warning("Не удалось получить скин «" + input + "»: " + e.getMessage());
             return new Result(Status.ERROR, null);
         }
     }
 
-    private Result store(UUID owner, int slot, SkinSource source, String input, SkinIdentifier identifier,
-                         SkinProperty property) {
-        SkinProfile profile = new SkinProfile(slot, source, input, identifier.getIdentifier(),
-                identifier.getSkinType().name(),
-                identifier.getSkinVariant() != null ? identifier.getSkinVariant().name() : SkinVariant.CLASSIC.name(),
-                property.getValue(), property.getSignature());
+    private Result store(UUID owner, int slot, SkinSource source, String input, SkinData data) {
+        SkinProfile profile = new SkinProfile(slot, source, input, data.skinId(), data.skinType(), data.variant(),
+                data.value(), data.signature());
         accountManager.saveSkinProfile(owner, profile);
         return new Result(Status.OK, profile);
-    }
-
-    private static SkinIdentifier identifierOf(SkinProfile profile) {
-        return SkinIdentifier.of(profile.skinId(), SkinVariant.valueOf(profile.variant()),
-                SkinType.valueOf(profile.skinType()));
     }
 
     private static boolean isHttpUrl(String url) {

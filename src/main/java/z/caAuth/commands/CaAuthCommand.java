@@ -9,6 +9,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import revxrsal.commands.annotation.Command;
 import revxrsal.commands.annotation.CommandPlaceholder;
 import revxrsal.commands.annotation.Subcommand;
+import revxrsal.commands.annotation.Optional;
 import revxrsal.commands.bukkit.actor.BukkitCommandActor;
 import revxrsal.commands.bukkit.annotation.CommandPermission;
 import z.caAuth.account.AccountManager;
@@ -24,6 +25,10 @@ import z.caAuth.config.RolesConfig;
 import z.caAuth.config.SkinsBotMessages;
 import z.caAuth.config.SkinsConfig;
 import z.caAuth.config.TelegramBotMessages;
+import z.caAuth.config.ReportsConfig;
+import z.caAuth.config.ConfigLoader;
+import z.caAuth.reports.ReportService;
+import z.caAuth.bots.telegram.TelegramBot;
 
 import java.net.InetSocketAddress;
 import java.util.UUID;
@@ -45,12 +50,14 @@ public class CaAuthCommand {
     private final BindingLookup lookup;
     private final SkinsConfig skinsConfig;
     private final SkinsBotMessages skinsBotMessages;
+    private final ReportService reportService;
+    private final ReportsConfig reportsConfig;
 
     public CaAuthCommand(JavaPlugin plugin, AuthConfig authConfig, AuthMessagesConfig authMessagesConfig,
                          DiscordBotMessages discordBotMessages, TelegramBotMessages telegramBotMessages,
                          RolesConfig rolesConfig, AccountManager accountManager, MainConfig mainConfig,
                          BotManager botManager, BindingLookup lookup, SkinsConfig skinsConfig,
-                         SkinsBotMessages skinsBotMessages) {
+                         SkinsBotMessages skinsBotMessages, ReportService reportService, ReportsConfig reportsConfig) {
         this.plugin = plugin;
         this.authConfig = authConfig;
         this.authMessagesConfig = authMessagesConfig;
@@ -63,6 +70,8 @@ public class CaAuthCommand {
         this.lookup = lookup;
         this.skinsConfig = skinsConfig;
         this.skinsBotMessages = skinsBotMessages;
+        this.reportService = reportService;
+        this.reportsConfig = reportsConfig;
     }
 
     @CommandPlaceholder
@@ -83,6 +92,7 @@ public class CaAuthCommand {
         boolean authReloaded = authConfig.reload();
         boolean skinsReloaded = skinsConfig.reload();
         skinsBotMessages.reload();
+        reportService.reload(ConfigLoader.load(plugin, ReportsConfig.class, "reports/reports.yml"));
 
         authMessagesConfig.reload();
         telegramBotMessages.reload();
@@ -106,6 +116,20 @@ public class CaAuthCommand {
     @CommandPermission("caauth.admin")
     public void dsStart(BukkitCommandActor actor) {
         runBotAction(actor.sender(), BindingType.DISCORD, Action.START);
+    }
+
+    @Subcommand("ds reports publish")
+    @CommandPermission("caauth.admin")
+    public void dsReportsPublish(BukkitCommandActor actor) {
+        CommandSender sender = actor.sender();
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                DiscordBot bot = botManager.getDiscordBot();
+                if (bot == null || !bot.isRunning()) throw new IllegalStateException();
+                bot.publishReports();
+                sender.sendMessage(reportService.text("published"));
+            } catch (Exception e) { sender.sendMessage(reportService.text("unavailable")); }
+        });
     }
 
     @Subcommand("ds stop")
@@ -171,7 +195,12 @@ public class CaAuthCommand {
     @Subcommand("info")
     @CommandPermission("caauth.admin")
     public void info(BukkitCommandActor actor, OfflinePlayer target) {
-        showPlayerInfo(actor.sender(), target, resolveBindingDisplay(target.getUniqueId()));
+        CommandSender sender = actor.sender();
+        UUID uuid = target.getUniqueId();
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            String binding = resolveBindingDisplay(uuid);
+            plugin.getServer().getScheduler().runTask(plugin, () -> showPlayerInfo(sender, target, binding));
+        });
     }
 
     private String botName(BindingType platform) {

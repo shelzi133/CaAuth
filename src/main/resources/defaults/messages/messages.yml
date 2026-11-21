@@ -1,0 +1,95 @@
+prefix:
+  enabled: true
+  default-prefix: '&#FFCF4E⚠ &f'
+  success-prefix: '&#98fb98&l✔ &f'
+  error-prefix: '&#FF7171&l⁉ &f'
+bot-error:
+  login-confirm-unavailable-kick: Бот не может подключиться. Если ошибка повторится,
+    сообщите админам!
+  module-auth-disabled: Модуль auth выключен
+account-bound:
+  account-not-bound: Твой аккаунт не привязан!
+  account-bound-discord: Твой аккаунт привязан через дискорд
+  account-bound-telegram: Твой аккаунт привязан через телеграм
+  account-already-bound: Твой аккаунт уже привязан!
+  account-bound-success-discord: Твой аккаунт успешно привязан через Дискордик!
+  account-bound-success-telegram: Твой аккаунт успешно привязан через Телеграм!
+binding:
+  instructions: 'Для привязки аккаунта:'
+  discord: '-> Дс: зайдите на сервер Дискорд и напишите боту в Личку'
+  telegram: '-> Телега: напишите боту в тг. Юз'
+command:
+  player-only: Дурак блять?
+  verification-code-generated: 'Ваш код верификации: %s'
+  verification-code-instructions: Отправьте код боту для завершения привязки
+  no-permission: У вас нет прав на использование этой команды!
+  config-reloaded: Конфигурация перезагружена!
+  player-never-played: Игрок {player} никогда не играл на сервере!
+caauth-usage:
+  header: 'Использование:'
+  reload: /caauth reload - перезагрузить конфигурацию
+  info: /caauth info <игрок> - информация об игроке
+  discord-help: /caauth ds <start|stop|restart|info|online-reload> - управление Discord
+    ботом
+  telegram-help: /caauth tg <start|stop|restart|info> - управление Telegram ботом
+caauth-info:
+  title: 'Информация об игроке: {player}'
+  separator: '------------------------------------------'
+  uuid: 'UUID: {uuid}'
+  nick: 'Ник: {nick}'
+  ip: 'IP адрес: {ip}'
+  client: 'Клиент: {client}'
+  playtime: 'Время на сервере: {playtime}'
+  binding: 'Привязка аккаунта: {binding}'
+  ip-unavailable: недоступен (игрок не в сети)
+  client-unavailable: недоступен (игрок не в сети)
+  value-unknown: неизвестен
+  playtime-unknown: неизвестно
+  not-bound: не привязан
+  binding-unknown-user: неизвестно
+  binding-label-discord: Discord
+  binding-label-telegram: Telegram
+unbinding:
+  usage: /unbind ник
+  no-bound: У игрока {player} аккаунт не привязан
+  success: Аккаунт игрока {player} успешно отвязан!
+  type: 'Тип привязки:'
+  kick: Ваш аккаунт был отвязан. Зайдите на сервер снова и привяжите аккаунт заново.
+login-confirmation:
+  sent-discord: Для продолжения подтвердите вход в Discord ({seconds} сек.)!
+  sent-telegram: Для продолжения подтвердите вход в Telegram ({seconds} сек.)!
+  confirmed: Вход подтверждён, приятной игры!
+  timeout-kick: Вы не подтвердили вход через бота за отведённое время. Зайдите снова
+    и подтвердите вход.
+  denied-kick: Вход был отклонён через бота. Если это были не вы - смените пароль
+    от Discord/Telegram!
+  wait-for-confirmation: Дождитесь подтверждения входа в боте.
+activity-player-role:
+  issued-self: Роль активного игрока выдана!
+  take-self: Роль активного игрока забрана!
+  issued-other: Роль активного игрока выдана игроку {player}!
+  take-other: Роль активного игрока забрана у игрока {player}!
+  bot-available: Бот не доступен
+bots:
+  discord-name: Discord
+  telegram-name: Telegram
+  starting: Запуск {bot} бота...
+  stopping: Остановка {bot} бота...
+  restarting: Перезапуск {bot} бота...
+  started: '{bot} бот запущен.'
+  stopped: '{bot} бот остановлен.'
+  restarted: '{bot} бот перезапущен.'
+  already-running: '{bot} бот уже запущен.'
+  not-running: '{bot} бот не запущен.'
+  disabled-in-config: '{bot} бот выключен в config.yml.'
+  token-missing: Токен {bot} бота не указан в config.yml.
+  busy: С {bot} ботом уже выполняется другое действие, подождите.
+  failed: 'Не удалось выполнить действие с {bot} ботом. См.консоль '
+  action-error: 'Ошибка при выполнении действия с {bot} ботом: {error}'
+  info-usage: 'Использование: /caauth {command} info <ник|ID>'
+  info-searching: Поиск аккаунта {bot}...
+  info-not-found: Аккаунт {bot} {query} не привязан ни к одному игроку.
+  online-reloaded: 'Счётчик онлайна {bot} бота обновлён: {online}'
+  online-reload-failed: Не удалось обновить счётчик онлайна {bot} бота. См.консоль.
+  info-bot-required: '{bot} бот не запущен, поиск по нику недоступен. Укажите числовой
+    ID или запустите бота.'

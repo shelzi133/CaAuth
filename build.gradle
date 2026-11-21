@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'z'
-version = '3.4.1'
+version = '4.0'
 
 repositories {
     mavenCentral()
@@ -43,6 +43,7 @@ dependencies {
     compileOnly 'net.luckperms:api:5.4'
     compileOnly 'net.skinsrestorer:skinsrestorer-api:15.12.6'
     compileOnly files('../CalistoBanking/build/libs/CalistoBanking.jar')
+    compileOnly fileTree(dir: '../CaTitul/build/libs', include: 'CaTitul-*-original.jar')
     implementation("eu.okaeri:okaeri-configs-yaml-bukkit:6.1.0-beta.4")
     compileOnly("com.github.plan-player-analytics:Plan:5.8.3638")
     compileOnly 'me.clip:placeholderapi:2.11.6'

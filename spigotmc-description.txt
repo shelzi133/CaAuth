@@ -1,0 +1,148 @@
+=== ПОЛЯ ФОРМЫ ===
+
+Название:
+Плагин CaAuth - Привязка к Discord и Telegram, 2FA [26.3+]
+
+Краткое описание (тег):
+Двухфакторная защита входа через Discord и Telegram ботов, скины, роли, твинки
+
+Версия: 3.4
+Поддерживаемые версии: 26.3
+Ядра: Paper
+Минимальная версия Java: 25
+Исходный код: https://github.com/shelzi133/CaAuth
+
+
+=== ОПИСАНИЕ (BBCode) ===
+
+[SIZE=6][B]CaAuth[/B][/SIZE]
+Плагин для Paper, который привязывает игровой аккаунт к Discord и Telegram и работает как второй фактор для входа на сервер. Через ботов игрок подтверждает вход, меняет пароль, привязывает твинков и управляет скинами.
+
+[SIZE=5][B]Функции:[/B][/SIZE]
+[LIST]
+[*][B]Привязка аккаунта[/B] к Discord и/или Telegram через одноразовый код [ICODE]/binding code[/ICODE]
+[*][B]Подтверждение входа[/B] через бота
+[LIST]
+[*]Раз в заданный интервал бот просит подтвердить, что в игру заходит владелец
+[*]Пока вход не подтверждён, игрок заморожен
+[/LIST]
+[*][B]Смена пароля[/B] через бота (бот выдаёт новый случайный пароль)
+[*][B]Твинки[/B]: несколько дополнительных аккаунтов у одного владельца
+[*][B]Скины[/B] (нужен SkinsRestorer)
+[LIST]
+[*]7 профилей скинов
+[*]Установка по нику, ссылке или PNG-файлу, загруженному в бота
+[*]Меню в игре ([ICODE]/skins[/ICODE]) и в ботах
+[/LIST]
+[*][B]Роли в Discord[/B]
+[LIST]
+[*]Автовыдача роли привязанным игрокам
+[*]Роли за донат-группы и персонал (по LuckPerms)
+[*]Роль «активного игрока» по отыгранному времени (Plan)
+[*]Автосмена ника на сервере Discord
+[/LIST]
+[*][B]Банк в ботах[/B] (интеграция с CalistoBanking)
+[*][B]Защита кодов привязки[/B]: лимит неверных попыток и временная блокировка
+[*][B]Прокси для ботов[/B]: SOCKS5, SOCKS4 или HTTP, в том числе для WebSocket-соединения Discord
+[*][B]Режим Velocity[/B]: работа вместе с tiAuth и PicoLimbo через плагин CaAuthVelocity
+[*][B]PlaceholderAPI[/B]: счётчик онлайна
+[*][B]Модули[/B]: auth, skins, tiauth, banking включаются по отдельности, кнопки выключенных модулей в ботах скрываются
+[/LIST]
+
+[SIZE=5][B]Требования:[/B][/SIZE]
+[LIST]
+[*]Paper 26.3+, Java 25
+[*]Необязательные зависимости: LuckPerms, Plan, PlaceholderAPI, SuperVanish / PremiumVanish, SkinsRestorer, CalistoBanking
+[*]Все библиотеки встроены в jar
+[/LIST]
+
+[SIZE=5][B]Установка:[/B][/SIZE]
+[LIST=1]
+[*]Положите [ICODE]CaAuth-<версия>.jar[/ICODE] в папку [ICODE]plugins[/ICODE]
+[*]Запустите сервер, чтобы создались конфиги
+[*]Откройте [ICODE]plugins/CaAuth/auth/auth-config.yml[/ICODE], включите нужного бота и впишите токен
+[*]Перезапустите сервер или выполните [ICODE]/caauth reload[/ICODE]
+[/LIST]
+
+[SPOILER="Настройка ботов"]
+[CODE=yaml]bots:
+  discord:
+    enabled: true
+    token: "ТОКЕН_DISCORD_БОТА"
+    guild-id: "ID_СЕРВЕРА"
+  telegram:
+    enabled: true
+    token: "ТОКЕН_TELEGRAM_БОТА"[/CODE]
+[ICODE]guild-id[/ICODE] нужен для проверки участников сервера и выдачи ролей.
+[/SPOILER]
+
+[SPOILER="Подтверждение входа"]
+[CODE=yaml]bots:
+  login-confirmation:
+    enabled: true
+    interval-hours: 6
+    timeout-seconds: 60[/CODE]
+[/SPOILER]
+
+[SPOILER="Прокси для ботов"]
+Нужен, если Discord или Telegram недоступны из региона сервера.
+[CODE=yaml]proxy:
+  enabled: true
+  type-bot: all
+  type: SOCKS5
+  host: "1.2.3.4"
+  port: 1080
+  username: ""
+  password: ""[/CODE]
+[ICODE]type-bot[/ICODE] принимает [ICODE]telegram[/ICODE], [ICODE]ds[/ICODE] или [ICODE]all[/ICODE].
+[/SPOILER]
+
+[SPOILER="Режим Velocity (CaAuthVelocity)"]
+Если вход идёт через Velocity (tiAuth + PicoLimbo), нужен отдельный плагин [URL='https://github.com/shelzi133/CaAuthVelocity']CaAuthVelocity[/URL]. Он ставится на прокси рядом с tiAuth и отвечает за привязку и подтверждение входа до того, как игрок попадёт на сервер.
+[LIST]
+[*]Привязка аккаунта и подтверждение входа через бота с отсчётом в boss bar
+[*]Ввод кода твинка в чат
+[*]Кик при отвязке и смена пароля в tiAuth по команде от CaAuth
+[*]Необязательный SOCKS5-туннель для ботов, если Discord или Telegram недоступны с основного сервера
+[/LIST]
+Настройка:
+[LIST=1]
+[*]Положите CaAuthVelocity в [ICODE]plugins[/ICODE] на Velocity (нужны Velocity 3.4+, Java 21 и tiAuth)
+[*]В CaAuth включите [ICODE]module.auth.velocity.enabled[/ICODE] в [ICODE]config.yml[/ICODE]
+[*]Скопируйте [ICODE]module.auth.velocity.secret[/ICODE] в [ICODE]api.secret[/ICODE] в [ICODE]config.yml[/ICODE] CaAuthVelocity, укажите [ICODE]api.host[/ICODE] и [ICODE]api.port[/ICODE] сервера с CaAuth
+[*]Выполните [ICODE]/caav reload[/ICODE] на прокси
+[/LIST]
+Подробнее: https://github.com/shelzi133/CaAuthVelocity
+[/SPOILER]
+
+[SIZE=5][B]Команды и права:[/B][/SIZE]
+[B]Для игроков:[/B]
+[LIST]
+[*][ICODE]/binding[/ICODE] ([ICODE]/bind[/ICODE], [ICODE]/verify[/ICODE]) - Статус привязки
+[*][ICODE]/binding code[/ICODE] - Получить код для привязки в боте
+[*][ICODE]/skins[/ICODE] - Меню скинов
+[/LIST]
+[B]Для администраторов:[/B]
+[LIST]
+[*][ICODE]/unbind <игрок>[/ICODE] - Отвязать чужой аккаунт | Право [ICODE]caauth.unbind[/ICODE]
+[*][ICODE]/activityplayer [игрок][/ICODE] - Выдать или снять роль активного игрока | Права [ICODE]caauth.activityplayer.self[/ICODE], [ICODE]caauth.activityplayer.other[/ICODE]
+[*][ICODE]/caauth reload[/ICODE] - Перезагрузить конфиги | Право [ICODE]caauth.admin[/ICODE]
+[*][ICODE]/caauth info <игрок>[/ICODE] - Информация о привязках игрока | Право [ICODE]caauth.admin[/ICODE]
+[*][ICODE]/caauth ds start|stop|restart|info|online-reload[/ICODE] - Управление Discord-ботом | Право [ICODE]caauth.admin[/ICODE]
+[*][ICODE]/caauth tg start|stop|restart|info[/ICODE] - Управление Telegram-ботом | Право [ICODE]caauth.admin[/ICODE]
+[/LIST]
+Права [ICODE]caauth.*[/ICODE] по умолчанию выдаются операторам.
+
+[SIZE=5][B]Файлы настроек:[/B][/SIZE]
+[LIST]
+[*][ICODE]config.yml[/ICODE] - модули и режим Velocity
+[*][ICODE]auth/auth-config.yml[/ICODE] - боты, прокси, подтверждение входа, коды, пароль, твинки
+[*][ICODE]auth/auth-messages.yml[/ICODE] - сообщения авторизации
+[*][ICODE]bots/roles.yml[/ICODE] - роли и ник на сервере Discord
+[*][ICODE]bots/messages.yml[/ICODE] - сообщения скинов в ботах
+[*][ICODE]skins/skins-config.yml[/ICODE] - меню [ICODE]/skins[/ICODE], тексты, лимиты
+[/LIST]
+У каждого параметра есть комментарий.
+
+[SIZE=5][B]Связь:[/B][/SIZE]
+Баги и предложения: https://github.com/shelzi133/CaAuth/issues

@@ -50,10 +50,10 @@ public class DiscordEmbeds {
 
     private int defaultColor(EmbedType type) {
         return switch (type) {
-            case INFO -> 0x5865F2;
-            case SUCCESS -> 0x57F287;
-            case ERROR -> 0xED4245;
-            case WARNING -> 0xFFA500;
+            case INFO -> 0xFFC0E4;
+            case SUCCESS -> 0x98FB98;
+            case ERROR -> 0xFF7171;
+            case WARNING -> 0xFFCF4E;
         };
     }
 

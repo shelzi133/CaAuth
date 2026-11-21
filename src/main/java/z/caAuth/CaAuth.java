@@ -8,6 +8,7 @@ import revxrsal.commands.bukkit.actor.BukkitCommandActor;
 import z.caAuth.account.AccountManager;
 import z.caAuth.account.AccountRepository;
 import z.caAuth.account.RegisteredPlayerNames;
+import z.caAuth.admin.AdminAccounts;
 import z.caAuth.banking.BankService;
 import z.caAuth.binding.BindingLookup;
 import z.caAuth.binding.BindingService;
@@ -33,6 +34,8 @@ import z.caAuth.config.RolesConfig;
 import z.caAuth.config.SkinsBotMessages;
 import z.caAuth.config.SkinsConfig;
 import z.caAuth.config.TelegramBotMessages;
+import z.caAuth.config.ReportsConfig;
+import z.caAuth.reports.ReportService;
 import z.caAuth.integration.luckperms.LuckPermsRoleListener;
 import z.caAuth.integration.plan.PlanHook;
 import z.caAuth.integration.plan.PlaytimeProvider;
@@ -43,6 +46,7 @@ import z.caAuth.login.LoginConfirmationListener;
 import z.caAuth.login.LoginConfirmationManager;
 import z.caAuth.skins.SkinService;
 import z.caAuth.skins.SkinsGui;
+import z.caAuth.titul.TitulService;
 
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -57,6 +61,8 @@ public final class CaAuth extends JavaPlugin {
     private RolesConfig rolesConfig;
     private SkinsConfig skinsConfig;
     private SkinsBotMessages skinsBotMessages;
+    private ReportsConfig reportsConfig;
+    private ReportService reportService;
 
     private AccountRepository accountRepository;
     private AccountManager accountManager;
@@ -68,6 +74,7 @@ public final class CaAuth extends JavaPlugin {
     private SkinsGui skinsGui;
 
     private BotManager botManager;
+    private TitulService titulService;
     private VelocityBridge velocityBridge;
 
     @Override
@@ -99,6 +106,7 @@ public final class CaAuth extends JavaPlugin {
         if (botManager != null) {
             botManager.stopBots();
         }
+        if (reportService != null) reportService.close();
         if (accountRepository != null) {
             accountRepository.close();
         }
@@ -112,6 +120,7 @@ public final class CaAuth extends JavaPlugin {
         rolesConfig = ConfigLoader.load(this, RolesConfig.class, "bots/roles.yml");
         skinsConfig = ConfigLoader.load(this, SkinsConfig.class, "skins/skins-config.yml");
         skinsBotMessages = ConfigLoader.load(this, SkinsBotMessages.class, "bots/messages.yml");
+        reportsConfig = ConfigLoader.load(this, ReportsConfig.class, "reports/reports.yml");
         telegramBotMessages = new TelegramBotMessages(this);
         discordBotMessages = new DiscordBotMessages(this);
     }
@@ -131,9 +140,13 @@ public final class CaAuth extends JavaPlugin {
         skinsGui = new SkinsGui(this, skinService, skinsConfig,
                 (account, slot) -> botManager.requestSkinPng(accountManager.getBindingType(account),
                         accountManager.getBindingId(account), account, slot), authMessagesConfig);
+        titulService = new TitulService(this, mainConfig, skinsBotMessages, accountManager,
+                new AdminAccounts(this, mainConfig), type -> botManager.getBot(type));
+        reportService = new ReportService(this, accountManager, titulService.admins(), reportsConfig);
         botManager = new BotManager(this, authConfig, loginConfirmationManager, telegramBotMessages, discordBotMessages,
                 rolesConfig, bindingService, passwordService, twinkService, mainConfig, skinService, skinsConfig,
-                skinsBotMessages, new BankService(this, mainConfig));
+                skinsBotMessages, new BankService(this, mainConfig), titulService, reportService);
+        titulService.start();
 
         if (authConfig.bots.loginConfirmation.enabled) {
             getLogger().info("Подтверждение входа через ботов активировано (интервал: "
@@ -161,14 +174,14 @@ public final class CaAuth extends JavaPlugin {
                 .build();
 
         lamp.register(
-                new BindingCommand(accountManager, authMessagesConfig, mainConfig),
-                new UnbindCommand(accountManager, bindingService, authMessagesConfig),
-                new ActivityPlayerCommand(
+                new BindingCommand(this, accountManager, authMessagesConfig, mainConfig),
+                new UnbindCommand(this, accountManager, bindingService, authMessagesConfig),
+                new ActivityPlayerCommand(this,
                         new ActiveRoleService(accountManager, botManager::getDiscordBot), authMessagesConfig),
                 new SkinsCommand(skinsGui, skinService, skinsConfig, authMessagesConfig),
                 new CaAuthCommand(this, authConfig, authMessagesConfig, discordBotMessages,
                         telegramBotMessages, rolesConfig, accountManager, mainConfig, botManager,
-                        new BindingLookup(accountManager, botManager), skinsConfig, skinsBotMessages));
+                        new BindingLookup(accountManager, botManager), skinsConfig, skinsBotMessages, reportService, reportsConfig));
     }
 
     private void registerListeners() {

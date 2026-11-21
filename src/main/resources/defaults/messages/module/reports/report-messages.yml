@@ -1,0 +1,108 @@
+# Тексты бота. Сохраняйте заполнители в фигурных скобках.
+messages:
+  offenderNotBound: "❌ Нельзя подать жалобу!\n\n Вы указали не верный ник **{offender}** "
+  discordChannelOnly: Создать жалобу можно только кнопкой в Discord-канале подачи
+    жалоб.
+  ticketCreationFailed: 'Не удалось создать канал жалобы. Сообщите администрации:
+    проверьте права бота, категорию и доступ к базе данных.'
+  ticketCreated: |-
+    ✅ Жалоба **#{id}** создана: <#{channel}>.
+    Прикрепите доказательства и общайтесь с администрацией прямо в этом канале.
+  ticketInitial: |-
+    **📝 Жалоба #{id}**
+
+    1. Ник игрока: **{reporter}**
+    2. Ник нарушителя: **{offender}**
+    3. Время нарушения: **{time}**
+    4. Что произошло: {description}
+    5. Доказательства: прикрепите файлы в этот канал.
+  status.CREATING: Создание канала
+  modalIncidentTime: Когда произошло нарушение?
+  modalIncidentTimePlaceholder: 'Дата и время или примерно: 20 минут назад'
+  incidentTimeRequired: Укажите точное или примерное время нарушения (до 100 символов).
+  incidentTimeUnknown: Не указано
+  incidentTimeLine: ''
+  modalTitle: Создать жалобу
+  modalOffender: Ник нарушителя
+  modalDescription: Что произошло
+  durationLabel: Срок, например 10m
+  durationModal: Длительность наказания
+  confirmPunishment: |-
+    **⚠️ Подтверждение наказания**
+
+    Тип: **{decision}**
+    Срок: **{duration}**
+    Причина: **{reason}**
+  rejectConfirm: ⚠️ Отклонить жалобу **#{id}**?
+  reasonPrompt: |-
+    **📝 Причина наказания**
+
+    Напишите причину следующим сообщением в личке бота или нажмите «Указать причину».
+  reasonModal: Причина наказания
+  reasonLabel: Причина
+  publish: "**⚖️ Подать жалобу**\n\nНажмите на кнопку и укажите\n1. Ник нарушителя\
+    \n2. Что произошло\n3. Доказательства "
+  published: Кнопка жалобы опубликована.
+  unavailable: Система жалоб или бот недоступны. Проверьте настройки.
+  denied: Нет доступа либо аккаунт Minecraft больше не привязан.
+  error: Операция не выполнена. Повторите позже; при неопределённом результате обратитесь
+    к администратору.
+  stale: Жалоба уже обработана, действие устарело или запись не найдена.
+  invalid: Некорректный ввод или превышен лимит. Проверьте ник и длину текста
+  limit: Достигнут лимит открытых жалоб или хранилища.
+  cancelled: Черновик отменён.
+  new: 'Новая жалоба #{id}: {reporter} → {offender}'
+  archivePage: '**📝 Закрытые жалобы — страница {page}**'
+  archiveEmpty: Закрытых жалоб пока нет.
+  archiveDetails: |-
+    Заявитель: **{reporter}**
+    Нарушитель: **{offender}**
+    Описание: {description}
+
+    Решение: **{archiveDecision}**
+    Срок: **{duration}**
+    Причина: {archiveReason}
+
+    {closedAt}
+  archiveRejected: Отклонена
+  archiveAccepted: Принята
+  archiveNoReason: —
+  archiveUnknownDate: —
+  details: |-
+    **📝 Жалоба #{id}**
+
+    1.Заявитель: **{reporter}**
+    2.Нарушитель: **{offender}**
+    3.Описание: **{description}**
+  choose: |-
+    **⚖️ Жалоба #{id}**
+
+    Выберите наказание:
+  duration: 'Жалоба #{id}: выберите срок или отправьте свой (например 10m, 10s, 10h,
+    10d).'
+  accepted: "✅ **Жалоба #{id}** принята! \n \nРешение: {decision} \nСрок: {duration}\n\
+    Причина: {reason} \n\nЖелаем приятной игры!"
+  rejected: 'Жалоба #{id} отклонена. Чат закрыт.'
+  punishmentFailureDetails: |-
+    ❌ Наказание не выдано: {failure}
+    Жалоба #{id} остаётся открытой.
+  punishmentFailure.PLUGIN_UNAVAILABLE: FlectonePulse не установлен или выключен
+  punishmentFailure.API_NOT_READY: API FlectonePulse ещё не готово
+  punishmentFailure.UNKNOWN_PLAYER: ник нарушителя не найден в базе FlectonePulse
+  punishmentFailure.MODULE_DISABLED: модуль наказания выключен или недоступен консоли
+    в FlectonePulse
+  punishmentFailure.GROUP_WEIGHT: выдача запрещена проверкой веса групп FlectonePulse
+  punishmentFailure.DUPLICATE: у игрока уже есть такое наказание, а check_duplicate
+    включён в FlectonePulse
+  punishmentFailure.TIME_LIMIT: этот срок запрещён настройками time_limits в FlectonePulse
+  punishmentFailure.SAVE_REJECTED: 'FlectonePulse не сохранил наказание: проверьте
+    его журнал и базу данных'
+  uncertain: 'Результат наказания требует проверки администратором. Повторная выдача
+    заблокирована. Жалоба #{id}.'
+  ticketName: жалоба - **{id}**
+  status.DRAFT: Черновик
+  status.OPEN: Открыта
+  status.DECIDING: Проверка результата
+  status.ACCEPTED: Принята
+  status.REJECTED: Отклонена
+  status.CANCELLED: Отменена

@@ -20,6 +20,7 @@ import z.caAuth.binding.TwinkService.Slots;
 import z.caAuth.bots.discord.role.DiscordRoleService;
 import z.caAuth.config.DiscordBotMessages;
 import z.caAuth.config.DiscordBotMessages.ButtonKey;
+import z.caAuth.reports.ReportService;
 import z.caAuth.config.DiscordBotMessages.EmbedType;
 import z.caAuth.config.SkinsBotMessages;
 
@@ -30,6 +31,9 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 public class DiscordMenu {
+    private ReportService reports;
+
+    public void setReports(ReportService reports) { this.reports = reports; }
 
     public static final String PREFIX = "menu_";
     public static final String COMMAND_NAME = "menu";
@@ -73,11 +77,14 @@ public class DiscordMenu {
     private final SkinsBotMessages skinsBot;
     private final DiscordRoleService roleService;
     private final BankService bankService;
+    private final DiscordTitulMenu titulMenu;
 
     public DiscordMenu(BindingService bindingService, PasswordService passwordService, TwinkService twinkService,
                        DiscordBotMessages messages, DiscordEmbeds embeds, DiscordSkinsMenu skinsMenu,
-                       SkinsBotMessages skinsBot, DiscordRoleService roleService, BankService bankService) {
+                       SkinsBotMessages skinsBot, DiscordRoleService roleService, BankService bankService,
+                       DiscordTitulMenu titulMenu) {
         this.bankService = bankService;
+        this.titulMenu = titulMenu;
         this.roleService = roleService;
         this.bindingService = bindingService;
         this.passwordService = passwordService;
@@ -97,12 +104,19 @@ public class DiscordMenu {
         return componentId != null && componentId.startsWith(PREFIX);
     }
 
-    public void sendMenu(MessageChannel channel) {
-        channel.sendMessageEmbeds(mainEmbed()).setComponents(menuRows(skinsBot.skins.layout.discordMain, skinsBot.skins.layout.discordMainPerRow)).queue();
+    public void sendMenu(MessageChannel channel, String userId) {
+        channel.sendMessageEmbeds(mainEmbed()).setComponents(mainRows(userId)).queue();
     }
 
     public void replyMenu(IReplyCallback event) {
-        event.replyEmbeds(mainEmbed()).setComponents(menuRows(skinsBot.skins.layout.discordMain, skinsBot.skins.layout.discordMainPerRow)).queue();
+        replyMenu(event, () -> {});
+    }
+
+    public void replyMenu(IReplyCallback event, Runnable prepare) {
+        event.deferReply(event.getGuild()!=null).queue(hook -> {
+            prepare.run();
+            hook.editOriginalEmbeds(mainEmbed()).setComponents(mainRows(event.getUser().getId())).queue();
+        });
     }
 
     public void handleButton(ButtonInteractionEvent event) {
@@ -126,7 +140,7 @@ public class DiscordMenu {
             case ACTION_OPEN -> replyMenu(event);
             case ACTION_MANAGE, ACTION_BACK_MANAGE -> openManage(event, userId);
             case ACTION_BACK -> event.editMessageEmbeds(mainEmbed())
-                    .setComponents(menuRows(skinsBot.skins.layout.discordMain, skinsBot.skins.layout.discordMainPerRow)).queue();
+                    .setComponents(mainRows(userId)).setAttachments().queue();
             case ACTION_UNBIND -> requestUnbind(event, userId);
             case ACTION_UNBIND_YES -> acknowledge(event, hook -> confirmUnbind(hook, userId));
             case ACTION_UNBIND_NO -> acknowledge(event,
@@ -209,10 +223,11 @@ public class DiscordMenu {
     }
 
     private List<ActionRow> rows(List<Button> buttons) {
-        return rows(buttons, ROW_SIZE);
+        return rows(buttons, skinsBot.skins.layout.discordTwinksPerRow);
     }
 
     private List<ActionRow> rows(List<Button> buttons, int perRow) {
+        perRow=Math.max(1,Math.min(5,perRow));
         List<ActionRow> rows = new ArrayList<>();
         for (int i = 0; i < buttons.size() && rows.size() < MAX_ROWS; i += perRow) {
             rows.add(ActionRow.of(buttons.subList(i, Math.min(i + perRow, buttons.size()))));
@@ -291,7 +306,22 @@ public class DiscordMenu {
         return embeds.embed(EmbedType.INFO, messages.getMenuTitle());
     }
 
+    private List<ActionRow> mainRows(String userId) {
+        List<Button> buttons = menuButtons(skinsBot.skins.layout.discordMain);
+        Button titul = titulMenu.menuButton(userId);
+        if (titul != null) {
+            buttons.add(titul);
+        }
+        if(reports != null && reports.isAdmin(z.caAuth.account.BindingType.DISCORD,userId))
+            buttons.add(embeds.button(skinsBot.controls.notificationStyle,"rp:notify",reports.notificationLabel(z.caAuth.account.BindingType.DISCORD,userId)));
+        return rows(buttons, skinsBot.skins.layout.discordMainPerRow);
+    }
+
     private List<ActionRow> menuRows(List<String> keys, int perRow) {
+        return rows(menuButtons(keys), perRow);
+    }
+
+    private List<Button> menuButtons(List<String> keys) {
         List<Button> buttons = new ArrayList<>();
         for (String key : keys) {
             Button button = menuButton(key);
@@ -299,7 +329,7 @@ public class DiscordMenu {
                 buttons.add(button);
             }
         }
-        return rows(buttons, perRow);
+        return buttons;
     }
 
     private Button menuButton(String key) {

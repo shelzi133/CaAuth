@@ -18,7 +18,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class TelegramMenu {
-
     public static final String CALLBACK_PREFIX = "menu_";
 
     private static final String ACTION_OPEN = "open";
@@ -54,11 +53,13 @@ public class TelegramMenu {
     private final SkinsBotMessages skinsBot;
     private final BankService bankService;
     private final Map<String, Long> awaitingTransfer = new ConcurrentHashMap<>();
+    private final TelegramTitulMenu titulMenu;
 
     public TelegramMenu(BindingService bindingService, PasswordService passwordService, TwinkService twinkService,
                         TelegramBotMessages messagesConfig, TelegramSender sender, TelegramSkinsMenu skinsMenu,
-                        SkinsBotMessages skinsBot, BankService bankService) {
+                        SkinsBotMessages skinsBot, BankService bankService, TelegramTitulMenu titulMenu) {
         this.bankService = bankService;
+        this.titulMenu = titulMenu;
         this.bindingService = bindingService;
         this.passwordService = passwordService;
         this.twinkService = twinkService;
@@ -78,7 +79,7 @@ public class TelegramMenu {
     }
 
     public void sendMenu(String chatId) {
-        sendKeyboard(chatId, messagesConfig.getTelegramMenuTitle(), mainMenuRows().toArray(new List[0]));
+        sendKeyboard(chatId, messagesConfig.getTelegramMenuTitle(), mainMenuRows(chatId).toArray(new List[0]));
     }
 
     public void handleCallback(String data, String telegramId, String chatId, Integer messageId) {
@@ -106,7 +107,7 @@ public class TelegramMenu {
         switch (action) {
             case ACTION_OPEN -> sendMenu(chatId);
             case ACTION_MANAGE, ACTION_BACK_MANAGE -> openManage(telegramId, chatId, messageId);
-            case ACTION_BACK -> editKeyboard(chatId, messageId, messagesConfig.getTelegramMenuTitle(), mainMenuRows().toArray(new List[0]));
+            case ACTION_BACK -> editKeyboard(chatId, messageId, messagesConfig.getTelegramMenuTitle(), mainMenuRows(telegramId).toArray(new List[0]));
             case ACTION_UNBIND -> requestUnbind(telegramId, chatId, messageId);
             case ACTION_UNBIND_YES -> {
                 sender.clearKeyboard(chatId, messageId);
@@ -142,8 +143,13 @@ public class TelegramMenu {
         }
     }
 
-    private List<List<InlineKeyboardButton>> mainMenuRows() {
-        return menuRows(skinsBot.skins.layout.telegramMain, skinsBot.skins.layout.telegramMainPerRow);
+    private List<List<InlineKeyboardButton>> mainMenuRows(String telegramId) {
+        List<List<InlineKeyboardButton>> rows = menuRows(skinsBot.skins.layout.telegramMain, skinsBot.skins.layout.telegramMainPerRow);
+        InlineKeyboardButton titul = titulMenu.menuButton(telegramId);
+        if (titul != null) {
+            rows.add(row(titul));
+        }
+        return rows;
     }
 
     private List<List<InlineKeyboardButton>> menuRows(List<String> keys, int perRow) {

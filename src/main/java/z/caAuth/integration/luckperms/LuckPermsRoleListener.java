@@ -60,7 +60,7 @@ public class LuckPermsRoleListener {
         if (!(target instanceof User user)) return;
 
         UUID uuid = user.getUniqueId();
-        Bukkit.getScheduler().runTask(plugin, () -> sync(user, uuid));
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> sync(user, uuid));
     }
 
     private void sync(User user, UUID uuid) {

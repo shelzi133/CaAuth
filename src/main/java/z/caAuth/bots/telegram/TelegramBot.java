@@ -32,7 +32,10 @@ import z.caAuth.config.SkinsConfig;
 import z.caAuth.config.TelegramBotMessages;
 import z.caAuth.login.LoginConfirmationManager;
 import z.caAuth.skins.SkinService;
+import z.caAuth.titul.TitulRequest;
+import z.caAuth.titul.TitulService;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -49,6 +52,8 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     private final TelegramMessageHandler messageHandler;
     private final TelegramMenu menu;
     private final TelegramSkinsMenu skins;
+    private final TelegramTitulMenu titulMenu;
+    private final TitulService titulService;
     private final TelegramBotMessages messages;
     private final String token;
 
@@ -57,14 +62,16 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     public TelegramBot(JavaPlugin plugin, BindingService bindingService, PasswordService passwordService,
                        TwinkService twinkService, TelegramBotMessages messagesConfig, LoginConfirmationManager confirmationManager,
                        String token, DefaultBotOptions options, SkinService skinService, SkinsConfig skinsConfig,
-                       SkinsBotMessages skinsBot, BankService bankService) {
+                       SkinsBotMessages skinsBot, BankService bankService, TitulService titulService) {
         super(options);
+        this.titulService = titulService;
         this.plugin = plugin;
         this.confirmationManager = confirmationManager;
         this.token = token;
         this.messages = messagesConfig;
         this.skins = new TelegramSkinsMenu(bindingService, skinService, skinsConfig, skinsBot, this);
-        this.menu = new TelegramMenu(bindingService, passwordService, twinkService, messagesConfig, this, skins, skinsBot, bankService);
+        this.titulMenu = new TelegramTitulMenu(titulService, skinsBot, messagesConfig, this);
+        this.menu = new TelegramMenu(bindingService, passwordService, twinkService, messagesConfig, this, skins, skinsBot, bankService, titulMenu);
         this.messageHandler = new TelegramMessageHandler(bindingService, messagesConfig, this, menu, passwordService::isAvailable);
     }
 
@@ -84,14 +91,20 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
             handleCallbackQuery(update.getCallbackQuery());
             return;
         }
-        if (update.hasMessage() && update.getMessage().hasText()) {
+        if (update.hasMessage() && (update.getMessage().hasText() || update.getMessage().hasDocument() || update.getMessage().hasPhoto())) {
             Message message = update.getMessage();
             if (message.getChat().isGroupChat() || message.getChat().isSuperGroupChat()) {
                 return;
             }
-            String text = message.getText().trim();
+            String text = message.hasText() ? message.getText().trim() : message.getCaption() == null ? "" : message.getCaption().trim();
             String telegramId = String.valueOf(message.getFrom().getId());
+            titulService.admins().learn(BindingType.TELEGRAM, telegramId, message.getFrom().getUserName());
             String chatId = String.valueOf(message.getChatId());
+
+            if (!message.hasText() && message.hasDocument() && skins.isAwaitingInput(telegramId)) {
+                skins.handleDocument(telegramId, chatId, message.getDocument());
+                return;
+            }
 
             if (text.startsWith("/")) {
                 menu.cancelNickInput(telegramId);
@@ -131,6 +144,8 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         String data = callbackQuery.getData();
         Integer messageId = callbackQuery.getMessage().getMessageId();
         String chatId = String.valueOf(callbackQuery.getMessage().getChatId());
+        String fromId = String.valueOf(callbackQuery.getFrom().getId());
+        titulService.admins().learn(BindingType.TELEGRAM, fromId, callbackQuery.getFrom().getUserName());
 
         if (data.startsWith(LOGIN_CONFIRM_PREFIX)) {
             String loginToken = data.substring(LOGIN_CONFIRM_PREFIX.length());
@@ -139,11 +154,17 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
             editToStatusText(chatId, messageId, messages.getLoginConfirmed());
             return;
         }
+        if(data.equals("rp:menu")) { answerCallbackQuery(callbackQuery.getId(),null); menu.sendMenu(chatId); return; }
         if (data.startsWith(LOGIN_DENY_PREFIX)) {
             String loginToken = data.substring(LOGIN_DENY_PREFIX.length());
             confirmationManager.deny(loginToken);
             answerCallbackQuery(callbackQuery.getId(), messages.getLoginDeniedAlert());
             editToStatusText(chatId, messageId, messages.getLoginDenied());
+            return;
+        }
+        if (titulMenu.isTitulCallback(data)) {
+            answerCallbackQuery(callbackQuery.getId(), null);
+            titulMenu.handleCallback(data, fromId, chatId, messageId);
             return;
         }
         if (skins.isSkinsCallback(data)) {
@@ -308,6 +329,37 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         } catch (TelegramApiException e) {
             plugin.getLogger().warning("Ошибка при отправке фото скина в Telegram: " + e.getMessage());
         }
+    }
+
+    @Override
+    public void sendPhoto(String chatId, byte[] photo, String fileName, String caption, InlineKeyboardMarkup keyboard) {
+        SendPhoto message = new SendPhoto();
+        message.setChatId(chatId);
+        message.setPhoto(new InputFile(new ByteArrayInputStream(photo), fileName));
+        message.setCaption(caption);
+        message.setParseMode("HTML");
+        message.setReplyMarkup(keyboard);
+        try {
+            execute(message);
+        } catch (TelegramApiException e) {
+            plugin.getLogger().warning("Ошибка при отправке изображения в Telegram: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void sendNotice(String telegramId, String text) {
+        if (!isRunning() || telegramId == null || telegramId.isBlank()) {
+            return;
+        }
+        sendMessage(telegramId.trim(), TelegramTextFormatter.convertMarkdownToHtml(text), true);
+    }
+
+    @Override
+    public void sendTitulRequest(String telegramId, TitulRequest request) {
+        if (!isRunning() || telegramId == null || telegramId.isBlank()) {
+            return;
+        }
+        titulMenu.sendRequest(telegramId.trim(), request);
     }
 
     @Override

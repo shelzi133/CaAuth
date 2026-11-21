@@ -3,6 +3,7 @@ package z.caAuth.commands;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.java.JavaPlugin;
 import revxrsal.commands.annotation.Command;
 import revxrsal.commands.annotation.Optional;
 import revxrsal.commands.bukkit.actor.BukkitCommandActor;
@@ -16,10 +17,13 @@ public class ActivityPlayerCommand {
     private static final String PERMISSION_SELF = "caauth.activityplayer.self";
     private static final String PERMISSION_OTHER = "caauth.activityplayer.other";
 
+    private final JavaPlugin plugin;
     private final ActiveRoleService activeRoleService;
     private final AuthMessagesConfig messagesConfig;
 
-    public ActivityPlayerCommand(ActiveRoleService activeRoleService, AuthMessagesConfig messagesConfig) {
+    public ActivityPlayerCommand(JavaPlugin plugin, ActiveRoleService activeRoleService,
+                                 AuthMessagesConfig messagesConfig) {
+        this.plugin = plugin;
         this.activeRoleService = activeRoleService;
         this.messagesConfig = messagesConfig;
     }
@@ -47,11 +51,14 @@ public class ActivityPlayerCommand {
             return;
         }
 
-        if (toggleRole(player.getUniqueId())) {
-            sender.sendMessage(messagesConfig.getIssuedActivityPlayerRoleSelf());
-        } else {
-            sender.sendMessage(messagesConfig.getTakeActivityPlayerRoleSelf());
-        }
+        UUID playerUUID = player.getUniqueId();
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            if (toggleRole(playerUUID)) {
+                sender.sendMessage(messagesConfig.getIssuedActivityPlayerRoleSelf());
+            } else {
+                sender.sendMessage(messagesConfig.getTakeActivityPlayerRoleSelf());
+            }
+        });
     }
 
     private void handleOther(CommandSender sender, OfflinePlayer target) {
@@ -65,11 +72,14 @@ public class ActivityPlayerCommand {
         }
 
         String playerName = target.getName() != null ? target.getName() : target.getUniqueId().toString();
-        if (toggleRole(target.getUniqueId())) {
-            sender.sendMessage(messagesConfig.getIssuedActivityPlayerRoleOther(playerName));
-        } else {
-            sender.sendMessage(messagesConfig.getTakeActivityPlayerRoleOther(playerName));
-        }
+        UUID playerUUID = target.getUniqueId();
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            if (toggleRole(playerUUID)) {
+                sender.sendMessage(messagesConfig.getIssuedActivityPlayerRoleOther(playerName));
+            } else {
+                sender.sendMessage(messagesConfig.getTakeActivityPlayerRoleOther(playerName));
+            }
+        });
     }
 
     private boolean toggleRole(UUID playerUUID) {

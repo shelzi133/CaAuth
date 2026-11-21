@@ -28,7 +28,7 @@ public class AccountRepository {
     }
 
     public AccountRepository(File dataFolder, Logger logger) {
-        this.dbFile = new File(dataFolder, "accounts.db");
+        this.dbFile = new File(dataFolder, "db/accounts.db");
         this.logger = logger;
         initializeDatabase();
     }

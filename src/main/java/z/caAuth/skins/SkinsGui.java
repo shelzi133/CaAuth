@@ -86,13 +86,24 @@ public class SkinsGui implements Listener {
     }
 
     public void openProfiles(Player player, UUID target) {
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            List<SkinProfile> loaded = skins.profiles(target);
+            runSync(() -> {
+                if (player.isOnline()) {
+                    showProfiles(player, target, loaded);
+                }
+            });
+        });
+    }
+
+    private void showProfiles(Player player, UUID target, List<SkinProfile> loaded) {
         Holder holder = new Holder(Kind.PROFILES, 0, target);
         Inventory inventory = Bukkit.createInventory(holder, PROFILE_INVENTORY_SIZE, component(config.gui.title));
         holder.inventory = inventory;
         fill(inventory, PROFILE_INVENTORY_SIZE);
 
         Map<Integer, SkinProfile> profiles = new ConcurrentHashMap<>();
-        for (SkinProfile profile : skins.profiles(target)) {
+        for (SkinProfile profile : loaded) {
             profiles.put(profile.slot(), profile);
         }
         for (int index = 0; index < config.gui.profileSlots.size(); index++) {
@@ -189,31 +200,42 @@ public class SkinsGui implements Listener {
             return;
         }
         int slot = index + 1;
-        SkinProfile profile = skins.profile(target, slot);
         ClickType click = event.getClick();
 
-        if (click == ClickType.SHIFT_RIGHT) {
-            if (profile == null) {
-                error(player, config.messages.deleteEmpty.replace("{slot}", String.valueOf(slot)));
+        if (click == ClickType.RIGHT) {
+            openTypes(player, slot, target);
+            return;
+        }
+        if (click != ClickType.SHIFT_RIGHT && click != ClickType.LEFT) {
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            SkinProfile profile = skins.profile(target, slot);
+            if (click == ClickType.SHIFT_RIGHT) {
+                if (profile == null) {
+                    error(player, config.messages.deleteEmpty.replace("{slot}", String.valueOf(slot)));
+                    return;
+                }
+                skins.remove(target, slot);
+                success(player, config.messages.deleted.replace("{slot}", String.valueOf(slot)));
+                openProfiles(player, target);
                 return;
             }
-            skins.remove(target, slot);
-            success(player, config.messages.deleted.replace("{slot}", String.valueOf(slot)));
-            openProfiles(player, target);
-        } else if (click == ClickType.LEFT) {
             if (profile == null) {
-                openTypes(player, slot, target);
+                runSync(() -> {
+                    if (player.isOnline()) {
+                        openTypes(player, slot, target);
+                    }
+                });
                 return;
             }
             if (skins.wear(target, Bukkit.getPlayer(target), profile)) {
                 success(player, config.messages.wearSuccess.replace("{slot}", String.valueOf(slot)));
-                player.closeInventory();
+                runSync(player::closeInventory);
             } else {
                 error(player, config.messages.wearError);
             }
-        } else if (click == ClickType.RIGHT) {
-            openTypes(player, slot, target);
-        }
+        });
     }
 
     private void handleTypeClick(Player player, int profileSlot, int rawSlot, UUID target) {
@@ -223,12 +245,17 @@ public class SkinsGui implements Listener {
             startInput(player, profileSlot, Choice.URL, target);
         } else if (rawSlot == config.gui.typeBotSlot) {
             player.closeInventory();
-            boolean requested = target.equals(player.getUniqueId()) && bots.requestPng(target, profileSlot);
-            if (requested) {
-                success(player, config.messages.promptBot.replace("{slot}", String.valueOf(profileSlot)));
-            } else {
+            if (!target.equals(player.getUniqueId())) {
                 error(player, config.messages.botUnavailable);
+                return;
             }
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                if (bots.requestPng(target, profileSlot)) {
+                    success(player, config.messages.promptBot.replace("{slot}", String.valueOf(profileSlot)));
+                } else {
+                    error(player, config.messages.botUnavailable);
+                }
+            });
         } else if (rawSlot == config.gui.typeBackSlot) {
             openProfiles(player, target);
         }

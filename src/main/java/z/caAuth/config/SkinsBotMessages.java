@@ -11,10 +11,56 @@ import java.util.List;
 @Names(strategy = NameStrategy.HYPHEN_CASE, modifier = NameModifier.TO_LOWER_CASE)
 public class SkinsBotMessages extends OkaeriConfig {
 
+    public Controls controls = new Controls();
+
+    public static class Controls extends OkaeriConfig {
+        public String notificationStyle = "SECONDARY";
+    }
+
     public Skins skins = new Skins();
 
     @Comment("Банк (нужен CalistoBanking): {card} - номер карты, {balance} - баланс, {recipient} - ник получателя, {amount} - сумма, {fee} - комиссия, {percent} - процент комиссии, {total} - сумма списания")
     public Bank bank = new Bank();
+
+    @Comment("Заявки на кастомные титулы (нужен CaTitul, видно только админам): {id} - номер заявки, {player} - ник, {title} - титул без цветов, {date} - дата заявки, {count} - число заявок")
+    public Titul titul = new Titul();
+
+    public static class Titul extends OkaeriConfig {
+        public int discordButtonsPerRow = 5;
+        public int telegramButtonsPerRow = 1;
+        public int discordPageSize = 20;
+        public int telegramPageSize = 30;
+        public String menuButton = "📝 Заявки на титулы ({count})";
+        public String listTitle = "**📝 Заявки на титулы**\n\nНа рассмотрении: **{count}**\nВыберите заявку:";
+        public String listEmpty = "**📝 Заявки на титулы**\n\nНовых заявок нет.";
+        public String listButton = "#{id} · {player}";
+        public String details = "**📝 Заявка #{id}**\n\nИгрок: **{player}**\nТитул: **{title}**\nДата: {date}";
+        public String newRequest = "**🔔 Новая заявка на титул #{id}**\n\nИгрок: **{player}**\nТитул: **{title}**\nДата: {date}";
+        public String previewMissing = "Скриншот титула не удалось построить.";
+        public String acceptButton = "✅ Принять";
+        public String rejectButton = "❌ Отклонить";
+        public String listBackButton = "📝 К заявкам";
+        @Comment("Кнопка уведомлений о новых заявках, по умолчанию уведомления выключены")
+        public String notifyOnButton = "🔔 Уведомления: вкл";
+        public String notifyOffButton = "🔕 Уведомления: выкл";
+        public String accepted = "✅ Заявка #{id} принята, игрок **{player}** получил титул **{title}**.";
+        public String rejected = "❌ Заявка #{id} от **{player}** отклонена.";
+        public String limit = "❌ У игрока **{player}** уже максимум кастомных титулов, заявка #{id} осталась на рассмотрении.";
+        public String failed = "❌ Не удалось выдать титул, заявка #{id} осталась на рассмотрении.";
+        public String notFound = "❌ Заявка уже рассмотрена или не найдена.";
+        public String unavailable = "❌ Заявки на титулы сейчас недоступны.";
+        public String noAccess = "❌ Это действие доступно только администрации.";
+        @Comment("Сообщение игроку о принятии, если его нет на сервере")
+        public String playerAccepted = "✅ Ваша заявка на титул **{title}** одобрена! Надеть его можно в игре командой /titul.";
+        @Comment("Сообщение игроку об отказе, если его нет на сервере")
+        public String playerRejected = "❌ Ваша заявка на титул **{title}** отклонена администрацией.";
+        public String dateFormat = "dd.MM.yyyy HH:mm";
+        public String discordMenuStyle = "SECONDARY";
+        public String discordRequestStyle = "SECONDARY";
+        public String discordNotifyStyle = "SECONDARY";
+        public String discordAcceptStyle = "SUCCESS";
+        public String discordRejectStyle = "DANGER";
+    }
 
     public static class Bank extends OkaeriConfig {
         public String menuButton = "💳 Банк";
@@ -129,6 +175,8 @@ public class SkinsBotMessages extends OkaeriConfig {
         }
 
         public static class Layout extends OkaeriConfig {
+            public int discordActionsPerRow = 5;
+            public int discordTwinksPerRow = 5;
             @Comment("Discord, главное меню: кнопки по порядку, в одном ряду. Доступно: manage, skins")
             public List<String> discordMain = List.of("manage", "skins", "twink", "bank");
             @Comment("Discord, меню управления аккаунтом: кнопки по порядку. Доступно: unbind, password, twink, back")

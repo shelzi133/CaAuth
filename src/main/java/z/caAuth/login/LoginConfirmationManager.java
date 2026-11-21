@@ -56,6 +56,11 @@ public class LoginConfirmationManager {
         }
 
         UUID playerUUID = player.getUniqueId();
+        String playerName = player.getName();
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> requestConfirmationAsync(playerUUID, playerName));
+    }
+
+    private void requestConfirmationAsync(UUID playerUUID, String playerName) {
         if (!accountManager.isAccountBound(playerUUID)) {
             return;
         }
@@ -72,17 +77,6 @@ public class LoginConfirmationManager {
         BindingType bindingType = accountManager.getBindingType(playerUUID);
         int timeoutSeconds = getTimeoutSeconds();
         String token = UUID.randomUUID().toString();
-        String playerName = player.getName();
-
-        if (!sendRequest(playerUUID, playerName, token, timeoutSeconds)) {
-            plugin.getLogger().warning("Не удалось отправить запрос подтверждения входа игроку "
-                    + playerName + " (бот " + bindingType + " недоступен). Игрок будет кикнут.");
-            player.kickPlayer(authMessagesConfig.getLoginConfirmationBotUnavailableKick());
-            return;
-        }
-        Colors.sendMessage(player, bindingType == BindingType.DISCORD
-                ? authMessagesConfig.getLoginConfirmationSentDiscord(timeoutSeconds)
-                : authMessagesConfig.getLoginConfirmationSentTelegram(timeoutSeconds));
 
         BukkitTask kickTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
             pendingByToken.remove(token);
@@ -95,6 +89,35 @@ public class LoginConfirmationManager {
 
         pendingByToken.put(token, new Pending(playerUUID, kickTask));
         activeTokenByPlayer.put(playerUUID, token);
+
+        if (!sendRequest(playerUUID, playerName, token, timeoutSeconds)) {
+            plugin.getLogger().warning("Не удалось отправить запрос подтверждения входа игроку "
+                    + playerName + " (бот " + bindingType + " недоступен). Игрок будет кикнут.");
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!token.equals(activeTokenByPlayer.get(playerUUID))) {
+                    return;
+                }
+                cancelPending(playerUUID);
+                Player online = Bukkit.getPlayer(playerUUID);
+                if (online != null && online.isOnline()) {
+                    online.kickPlayer(authMessagesConfig.getLoginConfirmationBotUnavailableKick());
+                }
+            });
+            return;
+        }
+
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            Player online = Bukkit.getPlayer(playerUUID);
+            if (online == null || !online.isOnline()) {
+                cancelPending(playerUUID);
+                return;
+            }
+            if (token.equals(activeTokenByPlayer.get(playerUUID))) {
+                Colors.sendMessage(online, bindingType == BindingType.DISCORD
+                        ? authMessagesConfig.getLoginConfirmationSentDiscord(timeoutSeconds)
+                        : authMessagesConfig.getLoginConfirmationSentTelegram(timeoutSeconds));
+            }
+        });
     }
 
     public CompletableFuture<ExternalResult> requestExternalConfirmation(UUID playerUUID, String playerName) {
@@ -159,9 +182,9 @@ public class LoginConfirmationManager {
         }
         activeTokenByPlayer.remove(pending.playerUUID, token);
 
+        pending.kickTask.cancel();
+        accountManager.markConfirmed(pending.playerUUID, null);
         Bukkit.getScheduler().runTask(plugin, () -> {
-            pending.kickTask.cancel();
-            accountManager.markConfirmed(pending.playerUUID, null);
             Player player = Bukkit.getPlayer(pending.playerUUID);
             if (player != null && player.isOnline()) {
                 Colors.sendMessage(player, authMessagesConfig.getLoginConfirmationConfirmed());

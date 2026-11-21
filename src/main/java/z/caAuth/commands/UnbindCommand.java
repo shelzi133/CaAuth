@@ -2,6 +2,7 @@ package z.caAuth.commands;
 
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
+import org.bukkit.plugin.java.JavaPlugin;
 import revxrsal.commands.annotation.Command;
 import revxrsal.commands.annotation.Optional;
 import revxrsal.commands.bukkit.actor.BukkitCommandActor;
@@ -14,11 +15,14 @@ import z.caAuth.config.AuthMessagesConfig;
 import java.util.UUID;
 
 public class UnbindCommand {
+    private final JavaPlugin plugin;
     private final AccountManager accountManager;
     private final BindingService bindingService;
     private final AuthMessagesConfig authMessagesConfig;
 
-    public UnbindCommand(AccountManager accountManager, BindingService bindingService, AuthMessagesConfig authMessagesConfig) {
+    public UnbindCommand(JavaPlugin plugin, AccountManager accountManager, BindingService bindingService,
+                         AuthMessagesConfig authMessagesConfig) {
+        this.plugin = plugin;
         this.accountManager = accountManager;
         this.bindingService = bindingService;
         this.authMessagesConfig = authMessagesConfig;
@@ -35,6 +39,10 @@ public class UnbindCommand {
 
         UUID playerUUID = target.getUniqueId();
         String playerName = target.getName() != null ? target.getName() : playerUUID.toString();
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> unbind(sender, playerUUID, playerName));
+    }
+
+    private void unbind(CommandSender sender, UUID playerUUID, String playerName) {
         if (!accountManager.isAccountBound(playerUUID)) {
             sender.sendMessage(authMessagesConfig.getCaauthUnbindingNoBound(playerName));
             return;
