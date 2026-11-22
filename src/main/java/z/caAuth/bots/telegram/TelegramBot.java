@@ -18,11 +18,13 @@ import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.commands.BotCommand;
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeDefault;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.ForceReplyKeyboard;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 import org.telegram.telegrambots.meta.api.objects.InputFile;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import z.caAuth.account.BindingType;
 import z.caAuth.banking.BankService;
+import z.caAuth.privates.PrivateBotMenu;
 import z.caAuth.binding.BindingService;
 import z.caAuth.binding.PasswordService;
 import z.caAuth.binding.TwinkService;
@@ -41,6 +43,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class TelegramBot extends TelegramLongPollingBot implements TelegramSender, ChatBot {
 
@@ -54,6 +57,8 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     private final TelegramSkinsMenu skins;
     private final TelegramTitulMenu titulMenu;
     private final TitulService titulService;
+    private final PrivateBotMenu privateMenu;
+    private final ConcurrentHashMap<String, PrivateInput> privateInputs = new ConcurrentHashMap<>();
     private final TelegramBotMessages messages;
     private final String token;
 
@@ -62,16 +67,18 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     public TelegramBot(JavaPlugin plugin, BindingService bindingService, PasswordService passwordService,
                        TwinkService twinkService, TelegramBotMessages messagesConfig, LoginConfirmationManager confirmationManager,
                        String token, DefaultBotOptions options, SkinService skinService, SkinsConfig skinsConfig,
-                       SkinsBotMessages skinsBot, BankService bankService, TitulService titulService) {
+                       SkinsBotMessages skinsBot, BankService bankService, TitulService titulService,
+                       PrivateBotMenu privateMenu) {
         super(options);
         this.titulService = titulService;
+        this.privateMenu = privateMenu;
         this.plugin = plugin;
         this.confirmationManager = confirmationManager;
         this.token = token;
         this.messages = messagesConfig;
         this.skins = new TelegramSkinsMenu(bindingService, skinService, skinsConfig, skinsBot, this);
         this.titulMenu = new TelegramTitulMenu(titulService, skinsBot, messagesConfig, this);
-        this.menu = new TelegramMenu(bindingService, passwordService, twinkService, messagesConfig, this, skins, skinsBot, bankService, titulMenu);
+        this.menu = new TelegramMenu(bindingService, passwordService, twinkService, messagesConfig, this, skins, skinsBot, bankService, titulMenu, privateMenu);
         this.messageHandler = new TelegramMessageHandler(bindingService, messagesConfig, this, menu, passwordService::isAvailable);
     }
 
@@ -100,6 +107,10 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
             String telegramId = String.valueOf(message.getFrom().getId());
             titulService.admins().learn(BindingType.TELEGRAM, telegramId, message.getFrom().getUserName());
             String chatId = String.valueOf(message.getChatId());
+
+            if (message.hasText() && handlePrivateInput(message, telegramId, chatId, text)) {
+                return;
+            }
 
             if (!message.hasText() && message.hasDocument() && skins.isAwaitingInput(telegramId)) {
                 skins.handleDocument(telegramId, chatId, message.getDocument());
@@ -142,10 +153,33 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
 
     private void handleCallbackQuery(CallbackQuery callbackQuery) {
         String data = callbackQuery.getData();
+        if (data == null || callbackQuery.getMessage() == null) {
+            return;
+        }
         Integer messageId = callbackQuery.getMessage().getMessageId();
         String chatId = String.valueOf(callbackQuery.getMessage().getChatId());
         String fromId = String.valueOf(callbackQuery.getFrom().getId());
         titulService.admins().learn(BindingType.TELEGRAM, fromId, callbackQuery.getFrom().getUserName());
+
+        if (privateMenu != null && PrivateBotMenu.handles(data)) {
+            answerCallbackQuery(callbackQuery.getId(), null);
+            if (!fromId.equals(chatId)) {
+                return;
+            }
+            privateInputs.remove(fromId);
+            if (data.equals(PrivateBotMenu.HOME)) {
+                menu.sendMenu(chatId);
+            } else {
+                String prompt = privateMenu.prompt(data);
+                if (prompt != null) {
+                    requestPrivateInput(chatId, data, prompt);
+                } else {
+                    privateMenu.open(BindingType.TELEGRAM, fromId, data,
+                            screen -> renderPrivates(chatId, messageId, screen));
+                }
+            }
+            return;
+        }
 
         if (data.startsWith(LOGIN_CONFIRM_PREFIX)) {
             String loginToken = data.substring(LOGIN_CONFIRM_PREFIX.length());
@@ -178,6 +212,64 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
             return;
         }
         answerCallbackQuery(callbackQuery.getId(), messages.getUnknownAction());
+    }
+
+    private record PrivateInput(String action, int messageId, long expiresAt) {}
+
+    private void requestPrivateInput(String chatId, String action, String prompt) {
+        SendMessage message = new SendMessage();
+        message.setChatId(chatId);
+        message.setParseMode("HTML");
+        message.setText(formatPrivateMessage(prompt, privateMenu.replyHint()));
+        message.setReplyMarkup(new ForceReplyKeyboard(true));
+        try {
+            long now = System.currentTimeMillis();
+            privateInputs.values().removeIf(input -> input.expiresAt() <= now);
+            Message sent = execute(message);
+            privateInputs.put(chatId, new PrivateInput(action, sent.getMessageId(), now + 180_000));
+        } catch (TelegramApiException e) {
+            plugin.getLogger().warning("Could not open Telegram private input: " + e.getMessage());
+        }
+    }
+
+    private boolean handlePrivateInput(Message message, String sender, String chatId, String text) {
+        if (privateMenu == null || !sender.equals(chatId) || message.getReplyToMessage() == null) {
+            return false;
+        }
+        PrivateInput input = privateInputs.get(sender);
+        if (input == null || input.messageId() != message.getReplyToMessage().getMessageId()
+                || !privateInputs.remove(sender, input)) {
+            return false;
+        }
+        if (input.expiresAt() <= System.currentTimeMillis()) {
+            sendMessage(chatId, formatPrivateMessage(privateMenu.title(), privateMenu.inputExpired()), true);
+            return true;
+        }
+        privateMenu.submit(BindingType.TELEGRAM, sender, input.action(), text,
+                screen -> renderPrivates(chatId, null, screen));
+        return true;
+    }
+
+    private void renderPrivates(String chatId, Integer messageId, PrivateBotMenu.Screen screen) {
+        List<List<InlineKeyboardButton>> rows = screen.rows().stream().map(row -> row.stream().map(button -> {
+            InlineKeyboardButton item = new InlineKeyboardButton(button.text());
+            item.setCallbackData(button.id());
+            return item;
+        }).toList()).toList();
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        keyboard.setKeyboard(rows);
+        String text = formatPrivateMessage(screen.title(), screen.text());
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            if (messageId == null) {
+                sendMessage(chatId, text, true, keyboard);
+            } else {
+                editMessage(chatId, messageId, text, true, keyboard);
+            }
+        });
+    }
+
+    private static String formatPrivateMessage(String title, String text) {
+        return "<b>" + TelegramTextFormatter.escapeHtml(title) + "</b>\n\n" + TelegramTextFormatter.escapeHtml(text);
     }
 
     private void answerCallbackQuery(String callbackId, String text) {

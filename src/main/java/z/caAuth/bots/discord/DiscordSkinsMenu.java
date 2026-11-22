@@ -105,7 +105,7 @@ public class DiscordSkinsMenu {
             return false;
         }
         if (pending.expiresAt() < System.currentTimeMillis()) {
-            pendingPng.remove(userId);
+            pendingPng.remove(userId, pending);
             return false;
         }
         return true;
@@ -201,7 +201,14 @@ public class DiscordSkinsMenu {
             event.getChannel().sendMessageEmbeds(embeds.embed(EmbedType.INFO, botMessages.skins.bot.pngWaitHint)).queue();
             return;
         }
-        pendingPng.remove(userId);
+        if (pending.expiresAt() < System.currentTimeMillis() || !pendingPng.remove(userId, pending)) {
+            return;
+        }
+        UUID owner = bindingService.getPlayerByBinding(BindingType.DISCORD, userId);
+        if (owner == null || skins.account(owner, pending.account().toString()) == null) {
+            event.getChannel().sendMessageEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.accountNotFound)).queue();
+            return;
+        }
         Message.Attachment attachment = attachments.get(0);
         if (!attachment.isImage()) {
             event.getChannel().sendMessageEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.invalidPng))

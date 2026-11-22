@@ -247,6 +247,15 @@ public class AccountRepository {
                 "Ошибка при получении ID привязки");
     }
 
+    public String getBindingId(UUID playerUUID, String bindingType) {
+        return queryOne("SELECT binding_id FROM accounts WHERE player_uuid = ? AND binding_type = ? COLLATE NOCASE",
+                pstmt -> {
+                    pstmt.setString(1, playerUUID.toString());
+                    pstmt.setString(2, bindingType);
+                }, rs -> rs.getString("binding_id"), null,
+                "Ошибка при получении ID привязки " + bindingType);
+    }
+
     public UUID getPlayerByBinding(String bindingType, String bindingId) {
         return queryOne("SELECT player_uuid FROM accounts WHERE owner_uuid IS NULL AND binding_type = ? AND binding_id = ?", pstmt -> {
             pstmt.setString(1, bindingType);

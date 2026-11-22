@@ -13,6 +13,7 @@ import net.dv8tion.jda.api.interactions.components.text.TextInputStyle;
 import net.dv8tion.jda.api.interactions.modals.Modal;
 import z.caAuth.account.BindingType;
 import z.caAuth.banking.BankService;
+import z.caAuth.privates.PrivateBotMenu;
 import z.caAuth.binding.BindingService;
 import z.caAuth.binding.PasswordService;
 import z.caAuth.binding.TwinkService;
@@ -78,13 +79,15 @@ public class DiscordMenu {
     private final DiscordRoleService roleService;
     private final BankService bankService;
     private final DiscordTitulMenu titulMenu;
+    private final PrivateBotMenu privateMenu;
 
     public DiscordMenu(BindingService bindingService, PasswordService passwordService, TwinkService twinkService,
                        DiscordBotMessages messages, DiscordEmbeds embeds, DiscordSkinsMenu skinsMenu,
                        SkinsBotMessages skinsBot, DiscordRoleService roleService, BankService bankService,
-                       DiscordTitulMenu titulMenu) {
+                       DiscordTitulMenu titulMenu, PrivateBotMenu privateMenu) {
         this.bankService = bankService;
         this.titulMenu = titulMenu;
+        this.privateMenu = privateMenu;
         this.roleService = roleService;
         this.bindingService = bindingService;
         this.passwordService = passwordService;
@@ -307,14 +310,22 @@ public class DiscordMenu {
     }
 
     private List<ActionRow> mainRows(String userId) {
-        List<Button> buttons = menuButtons(skinsBot.skins.layout.discordMain);
+        List<String> keys = skinsBot.skins.layout.discordMain;
+        List<Button> buttons = menuButtons(keys.stream().distinct().toList());
+        if (!keys.contains(PrivateBotMenu.MENU_KEY)) {
+            Button privates = privateMenuButton();
+            if (privates != null) {
+                buttons.add(privates);
+            }
+        }
         Button titul = titulMenu.menuButton(userId);
         if (titul != null) {
             buttons.add(titul);
         }
         if(reports != null && reports.isAdmin(z.caAuth.account.BindingType.DISCORD,userId))
             buttons.add(embeds.button(skinsBot.controls.notificationStyle,"rp:notify",reports.notificationLabel(z.caAuth.account.BindingType.DISCORD,userId)));
-        return rows(buttons, skinsBot.skins.layout.discordMainPerRow);
+        int minimumPerRow = (buttons.size() + MAX_ROWS - 1) / MAX_ROWS;
+        return rows(buttons, Math.max(skinsBot.skins.layout.discordMainPerRow, minimumPerRow));
     }
 
     private List<ActionRow> menuRows(List<String> keys, int perRow) {
@@ -336,6 +347,7 @@ public class DiscordMenu {
         return switch (key) {
             case "manage" -> embeds.button(ButtonKey.MENU_MANAGE, PREFIX + ACTION_MANAGE, messages.getMenuManageButton());
             case "skins" -> skinsMenu.menuButton();
+            case PrivateBotMenu.MENU_KEY -> privateMenuButton();
             case "unbind" -> embeds.button(ButtonKey.MENU_UNBIND, PREFIX + ACTION_UNBIND, messages.getMenuUnbindButton());
             case "password" -> passwordService.isAvailable()
                     ? embeds.button(ButtonKey.MENU_PASSWORD, PREFIX + ACTION_PASSWORD, messages.getMenuPasswordButton())
@@ -350,6 +362,14 @@ public class DiscordMenu {
             case "back" -> backButton(ACTION_BACK);
             default -> null;
         };
+    }
+
+    private Button privateMenuButton() {
+        if (privateMenu == null || !privateMenu.isEnabled()) {
+            return null;
+        }
+        var button = privateMenu.mainButton();
+        return embeds.button(button.discordStyle(), button.id(), button.text());
     }
 
     private Button openButton() {

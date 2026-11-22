@@ -1,7 +1,7 @@
 name: CaAuth
 version: '${version}'
 main: z.caAuth.CaAuth
-softdepend: [LuckPerms, Plan, PlaceholderAPI, SuperVanish, PremiumVanish, SkinsRestorer, CalistoBanking, CaTitul, FlectonePulse]
+softdepend: [LuckPerms, Plan, PlaceholderAPI, SuperVanish, PremiumVanish, SkinsRestorer, CalistoBanking, CaTitul, FlectonePulse, CaPrivateChunk]
 api-version: '26.3'
 description: Привязка аккаунта к Discord/Telegram + переподтверждение входа
 

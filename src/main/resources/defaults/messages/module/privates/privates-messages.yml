@@ -1,0 +1,154 @@
+# «Мои приваты» в Discord и Telegram. Для применения выполните /caauth reload.
+# Сохраняйте заполнители в фигурных скобках.
+
+# world — имя папки мира на сервере. Псевдонимы вводятся без учёта регистра.
+# display-name — название мира в списке и карточке привата.
+world-aliases:
+  - world: world
+    display-name: Обычный мир
+    aliases: [мир, обычный мир, верхний мир, overworld]
+  - world: world_nether
+    display-name: Незер
+    aliases: [ад, незер, нижний мир, nether]
+  - world: world_the_end
+    display-name: Энд
+    aliases: [энд, край, end]
+
+layout:
+  # До четырёх рядов, до пяти кнопок в каждом. Навигация добавляется в конце.
+  detail-rows:
+    - [rename, add]
+    - [remove, transfer, role]
+    - [sell-chunk, split, merge]
+    - [delete]
+
+buttons:
+  menu: "Мои приваты"
+  private: "{name}"
+  home: "Главное меню"
+  back: "Назад к привату"
+  previous: "‹ Назад"
+  next: "Дальше ›"
+  rename: "Переименовать"
+  add: "Добавить участника"
+  remove: "Убрать участника"
+  role: "Изменить роль"
+  transfer: "Передать"
+  sell-chunk: "Продать чанк"
+  split: "Отделить чанк"
+  merge: "Объединить"
+  delete: "Удалить приват"
+  confirm: "Подтвердить"
+  cancel: "Отмена"
+
+discord-button-styles:
+  menu: "SECONDARY"
+  private: "SECONDARY"
+  home: "SECONDARY"
+  back: "SECONDARY"
+  previous: "SECONDARY"
+  next: "SECONDARY"
+  rename: "SECONDARY"
+  add: "SECONDARY"
+  remove: "SECONDARY"
+  role: "SECONDARY"
+  transfer: "SECONDARY"
+  sell-chunk: "SECONDARY"
+  split: "SECONDARY"
+  merge: "SECONDARY"
+  delete: "DANGER"
+  confirm: "DANGER"
+  cancel: "SECONDARY"
+
+# Формат "#RRGGBB". Пустое значение наследует bot-messages.yml → discord.colors.
+discord-embed-colors:
+  info: ""
+  success: ""
+  error: ""
+  warning: ""
+
+prompts:
+  rename: "Введите новое название привата"
+  add: "Введите ник или ник и роль"
+  remove: "Введите ник участника"
+  role: "Введите ник и роль через пробел"
+  transfer: "Введите ник нового владельца"
+  sell-chunk: "Введите мир и координаты чанка: мир X Z"
+  split: "Введите мир и координаты чанка: мир X Z"
+  merge: "Введите чанк другого привата: мир X Z"
+
+messages:
+  menu-title: "Мои приваты"
+  list-title: "{title}{page}"
+  list-count: "Приватов: {count}"
+  list-empty: "У вас пока нет приватов."
+  detail-title: "{name}{page}"
+  detail-header: "Тип: {type}\nВладелец: {owner}"
+  type-community: "Общинный"
+  type-solo: "Соло"
+  center: "Центр (в блоках): {world} X: {x}, Z: {z}"
+  chunks-header: "Чанки ({count}) · в чанках → в блоках"
+  chunk: "{world}: {x}, {z} → {block-x}, {block-z}"
+  rent-end: " · аренда до {date}"
+  members-header: "Участники ({count})"
+  member: "{name} · {role}"
+  no-members: "Участников нет."
+  page: " · {current}/{total}"
+  modal-title: "Мои приваты"
+  reply-hint: "Ответьте на это сообщение."
+  input-expired: "Время ввода истекло. Откройте действие заново."
+  stale: "Эта кнопка устарела. Откройте список приватов снова."
+  form-required: "Введите данные через форму действия."
+  invalid-input: "Проверьте введённые данные и попробуйте ещё раз."
+  ambiguous-world: "Псевдоним «{world}» относится к нескольким мирам. Введите точное название мира."
+  not-bound: "Сначала привяжите игровой аккаунт к этому боту."
+  unavailable: "Управление приватами сейчас недоступно."
+  error: "Не удалось открыть приваты. Попробуйте ещё раз."
+  no-access: "Этот приват больше не принадлежит вам."
+  transfer-not-found: "Не найден другой игрок с таким ником."
+  recipient-not-bound: "Игрок {player} не найден среди привязанных аккаунтов CaAuth. Проверьте ник или попросите игрока привязать аккаунт."
+  merge-not-found: "По указанным координатам нет вашего привата."
+  merge-type: "Выберите другой приват того же типа."
+  confirm-expired: "Подтверждение истекло или уже было использовано."
+  private-changed: "Приват изменился. Откройте его и повторите действие."
+  target-changed: "Получатель изменился. Проверьте данные и подтвердите действие ещё раз."
+  confirm-closed: "Подтверждение уже закрыто."
+
+confirmations:
+  delete: "Все чанки станут свободными. За купленные чанки вернётся половина уплаченной суммы."
+  sell-chunk: "Чанк {chunk} станет свободным. Если он был куплен, вернётся половина его цены."
+  transfer: "Владельцем станет {player}. Вы потеряете права владельца."
+  split: "Чанк {chunk} станет отдельным приватом. Доступ останется у владельца."
+  merge: "Чанки перейдут в «{name}». Будут действовать права привата назначения."
+
+results:
+  not-found: "Приват не найден или уже не принадлежит вам."
+  database-error: "Не удалось сохранить изменения в базе данных."
+  no-permission: "У вас нет игрового права на это действие."
+  renamed: "Название сохранено."
+  invalid-name: "Используйте от 1 до 32 символов. Начните с буквы или цифры."
+  invalid-member: "Введите игровой ник и, если нужно, роль."
+  player-not-found: "Игрок с таким ником не найден."
+  already-owner: "Этот игрок уже владелец привата."
+  transferred: "Приват передан."
+  member-removed: "Участник удалён."
+  not-a-member: "Игрок не состоит в привате."
+  invalid-role-input: "Укажите ник участника и его новую роль."
+  invalid-role: "Доступные роли: участник, новичок, заместитель."
+  role-changed: "Роль изменена."
+  member-added: "Участник добавлен."
+  invalid-coordinates: "Введите мир и целые координаты чанка в формате: мир X Z."
+  destination-not-found: "По этим координатам нет вашего привата."
+  merged: "Приваты объединены. Права участников взяты из привата назначения."
+  same-private: "Выберите другой приват."
+  type-mismatch: "Выберите приват того же типа."
+  chunk-not-found: "Этот чанк не входит в выбранный приват."
+  split: "Чанк отделён в самостоятельный приват. Доступ к нему есть у владельца."
+  already-standalone: "В привате уже только один чанк."
+  private-deleted-paid: "Приват удалён, все чанки освобождены. Возвращена половина уплаченной суммы."
+  chunk-sold-paid: "Чанк освобождён. Возвращена половина уплаченной суммы."
+  private-deleted: "Приват удалён, все чанки освобождены."
+  chunk-sold: "Чанк освобождён."
+  no-payout-card: "Для возврата за купленные чанки нужна банковская карта. Приват сохранён."
+  private-payout-failed: "Приват удалён, все чанки освобождены. Банк не зачислил возврат. Обратитесь к администрации."
+  chunk-payout-failed: "Чанк освобождён. Банк не зачислил возврат. Обратитесь к администрации."

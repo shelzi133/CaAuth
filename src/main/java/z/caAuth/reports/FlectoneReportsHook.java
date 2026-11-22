@@ -1,6 +1,7 @@
 package z.caAuth.reports;
 
 import org.bukkit.plugin.java.JavaPlugin;
+import z.caAuth.bots.discord.DiscordModeration;
 import java.util.*;
 
 
@@ -10,12 +11,14 @@ public final class FlectoneReportsHook {
     }
 
     private final JavaPlugin plugin;
+    private final DiscordModeration discordModeration;
 
-    public FlectoneReportsHook(JavaPlugin plugin) {
+    public FlectoneReportsHook(JavaPlugin plugin, DiscordModeration discordModeration) {
         this.plugin = plugin;
+        this.discordModeration = discordModeration;
     }
 
-    public Result punish(Report report, String reason) throws Exception {
+    public Result punish(Report report, String reason, String moderatorName) throws Exception {
         var dependency = plugin.getServer().getPluginManager().getPlugin("FlectonePulse");
         if (dependency == null || !dependency.isEnabled()) {
             return Result.PLUGIN_UNAVAILABLE;
@@ -81,8 +84,14 @@ public final class FlectoneReportsHook {
         }
         
         switch (action) {
-            case "ban" -> call(module, "kick", saved);
-            case "mute" -> call(module, "sendForTarget", console, target, saved);
+            case "ban" -> {
+                discordModeration.ban((String) call(target, "name"), report.reason(), expiry, moderatorName);
+                call(module, "kick", saved);
+            }
+            case "mute" -> {
+                discordModeration.mute((UUID) call(target, "uuid"), (String) call(target, "name"), report.reason(), expiry);
+                call(module, "sendForTarget", console, target, saved);
+            }
             case "warn" -> call(module, "sendForTarget", saved);
             default -> throw new IllegalArgumentException("Unknown punishment");
         }

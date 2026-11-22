@@ -95,16 +95,55 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
     }
 
     public static synchronized void migrate(Path folder) throws Exception {
-        Path marker = folder.resolve("migration-backup/modules-v2.done");
-        if (Files.exists(marker)) { migrateModules(folder); return; }
+        Path marker = folder.resolve(".migration-version");
+        int version = completedMigration(folder, marker);
+        if (version < 2) {
+            migrateConfigFiles(folder);
+            saveMigrationFile(marker, "2");
+        }
+        if (version < 3) {
+            migrateModules(folder);
+            saveMigrationFile(marker, "3");
+        }
+        if (version < 4) {
+            migrateBotUi(folder);
+        }
+        if (version < 4 || Files.notExists(marker)) {
+            saveMigrationFile(marker, "4");
+        }
+        if (version < 5) {
+            migrateBanMessageTemplate(folder);
+            saveMigrationFile(marker, "5");
+        }
+    }
+
+    private static void migrateBanMessageTemplate(Path folder) throws Exception {
+        Path file = folder.resolve("config.yml");
+        YamlConfiguration yaml = read(file);
+        String key = "module.flectone-moderation.ban-message.description";
+        if (MainConfig.BanMessage.PREVIOUS_DESCRIPTION.equals(yaml.getString(key))) {
+            yaml.set(key, MainConfig.BanMessage.DEFAULT_DESCRIPTION);
+            saveMigrationFile(file, yaml.saveToString());
+        }
+    }
+
+    private static int completedMigration(Path folder, Path marker) throws IOException {
+        if (Files.exists(marker)) {
+            return Integer.parseInt(Files.readString(marker).strip());
+        }
+        Path legacy = folder.resolve("migration-backup");
+        if (Files.exists(legacy.resolve("bot-ui-v4.done"))) return 4;
+        if (Files.exists(legacy.resolve("modules-v3.done"))) return 3;
+        if (Files.exists(legacy.resolve("modules-v2.done"))) return 2;
+        return 0;
+    }
+
+    private static void migrateConfigFiles(Path folder) throws Exception {
         Map<String, YamlConfiguration> old = new LinkedHashMap<>();
         for (String source : SOURCES) {
             Path path = folder.resolve(source);
             if (Files.exists(path)) {
                 old.put(source, read(path));
-                Path backup = folder.resolve("migration-backup").resolve(source);
-                Files.createDirectories(backup.getParent());
-                if (!Files.exists(backup)) Files.copy(path, backup);
             }
         }
         Map<String, YamlConfiguration> output = new LinkedHashMap<>();
@@ -120,13 +159,24 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
             Path path = folder.resolve(physical(entry.getKey()));
             Files.createDirectories(path.getParent());
             document(entry.getValue(),physical(entry.getKey()));
-            entry.getValue().save(path.toFile());
+            saveMigrationFile(path, entry.getValue().saveToString());
         }
-        Files.createDirectories(marker.getParent());
-        Files.writeString(marker, "2");
         Files.deleteIfExists(folder.resolve("bots/messages.yml"));
         Files.deleteIfExists(folder.resolve("reports/reports.yml"));
-        migrateModules(folder);
+    }
+
+    static void saveMigrationFile(Path path, String contents) throws IOException {
+        Path temp = Files.createTempFile(path.getParent(), ".migration-", ".tmp");
+        try {
+            Files.writeString(temp, contents);
+            try {
+                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
     }
 
     private static String logicalPrimary(String source) {
@@ -170,7 +220,7 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
         }
         if(path.equals("config.yml")) {
             order(yaml,"",List.of("bots","module","admins"));
-            order(yaml,"module",List.of("auth","skins","tiauth","banking","titul","reports"));
+            order(yaml,"module",List.of("auth","skins","tiauth","banking","titul","privates","reports"));
             yaml.setComments("bots",List.of("Подключение Discord и Telegram. Токены храните в секрете."));
             yaml.setComments("module",List.of());
             yaml.setComments("admins",List.of("Администраторы ботов: ID или ник. Telegram @ник обязательно в кавычках."));
@@ -183,11 +233,14 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
         yaml.setComments("max-attachment-bytes",List.of("Максимальный размер одного файла доказательств в байтах."));
     }
 
-    private static synchronized void migrateModules(Path folder) throws Exception {
-        Path marker=folder.resolve("migration-backup/modules-v3.done");
-        if(Files.exists(marker)) { migrateBotUi(folder); return; }
-        Path backup=folder.resolve("migration-backup/modules-v3");
-        Files.createDirectories(backup);
+    private static void migrateModules(Path folder) throws Exception {
+        Path db=folder.resolve("db");
+        List<String> databaseNames=List.of("accounts.db","reports.db");
+        for(String name:databaseNames) {
+            if(Files.exists(folder.resolve(name)) && Files.exists(db.resolve(name))) {
+                throw new IOException("Both legacy and new database exist: "+name);
+            }
+        }
         YamlConfiguration main=read(folder.resolve("config.yml"));
         YamlConfiguration auth=read(folder.resolve("auth/auth-config.yml"));
         for(String platform:List.of("discord","telegram")) {
@@ -207,10 +260,6 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
         for(var entry:mainValues.entrySet()) main.set(entry.getKey(),entry.getValue());
         for(String source:TARGETS) {
             Path old=folder.resolve(source);
-            if(Files.exists(old)) {
-                Path copy=backup.resolve(source); Files.createDirectories(copy.getParent());
-                if(!Files.exists(copy)) Files.copy(old,copy);
-            }
             YamlConfiguration yaml=source.equals("config.yml")?main:source.equals("auth/auth-config.yml")?auth:source.equals("reports/report-config.yml")?reports:read(old);
             Path target=folder.resolve(physical(source)); Files.createDirectories(target.getParent());
             if(!target.equals(old) && Files.exists(target)) {
@@ -219,44 +268,32 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
                 yaml=existing;
             }
             if(source.equals("auth/auth-config.yml")) { yaml.set("bots.discord",null); yaml.set("bots.telegram",null); }
-            document(yaml,physical(source)); yaml.save(target.toFile());
+            document(yaml,physical(source));
+            saveMigrationFile(target,yaml.saveToString());
             if(!target.equals(old)) Files.deleteIfExists(old);
         }
         Path roles=folder.resolve("bots/roles.yml");
         if(Files.exists(roles)) {
             Path target=folder.resolve(physical("bots/roles.yml"));
-            Files.copy(roles,backup.resolve("roles.yml"),StandardCopyOption.REPLACE_EXISTING);
             if(!Files.exists(target)) Files.move(roles,target);
         }
-        Path db=folder.resolve("db"); Files.createDirectories(db);
-        for(String name:List.of("accounts.db","reports.db")) {
-            Path old=folder.resolve(name),target=db.resolve(name);
+        Files.createDirectories(db);
+        for(String name:databaseNames) {
+            Path old=folder.resolve(name);
             if(!Files.exists(old)) continue;
-            if(Files.exists(target)) throw new IOException("Both legacy and new database exist: "+name);
-            for(String suffix:List.of("","-wal","-shm","-journal")) {
-                Path part=folder.resolve(name+suffix);
-                if(Files.exists(part)) Files.copy(part,backup.resolve(name+suffix),StandardCopyOption.REPLACE_EXISTING);
-            }
             for(String suffix:List.of("-wal","-shm","-journal","")) {
                 Path part=folder.resolve(name+suffix);
                 if(Files.exists(part)) Files.move(part,db.resolve(name+suffix));
             }
         }
-        Files.writeString(marker,"3");
-        migrateBotUi(folder);
     }
 
-    private static synchronized void migrateBotUi(Path folder) throws Exception {
-        Path marker=folder.resolve("migration-backup/bot-ui-v4.done");
-        if(Files.exists(marker)) return;
-        Path backup=folder.resolve("migration-backup/bot-ui-v4");
-        Files.createDirectories(backup);
+    private static void migrateBotUi(Path folder) throws Exception {
         YamlConfiguration ui=read(folder.resolve("bot-messages.yml"));
+        Map<Path,YamlConfiguration> modules=new LinkedHashMap<>();
         for(String source:List.of("auth/auth-messages.yml","skins/skins-config.yml","skins/skins-messages.yml","bank/bank-messages.yml","titul/titul-messages.yml","reports/report-config.yml","reports/report-messages.yml")) {
             Path path=folder.resolve(physical(source));
             if(!Files.exists(path)) continue;
-            Path copy=backup.resolve(source); Files.createDirectories(copy.getParent());
-            if(!Files.exists(copy)) Files.copy(path,copy);
             YamlConfiguration yaml=read(path);
             for(var entry:flatten(plain(yaml)).entrySet()) {
                 String key=entry.getKey();
@@ -278,10 +315,14 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
                     yaml.set(key,null);
                 }
             }
-            document(yaml,physical(source)); yaml.save(path.toFile());
+            document(yaml,physical(source));
+            modules.put(path,yaml);
         }
-        document(ui,"bot-messages.yml"); ui.save(folder.resolve("bot-messages.yml").toFile());
-        Files.writeString(marker,"4");
+        document(ui,"bot-messages.yml");
+        saveMigrationFile(folder.resolve("bot-messages.yml"),ui.saveToString());
+        for(var entry:modules.entrySet()) {
+            saveMigrationFile(entry.getKey(),entry.getValue().saveToString());
+        }
     }
 
     public Map<String, Object> loadMessageDefaults(ConfigDeclaration declaration) throws Exception {

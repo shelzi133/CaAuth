@@ -20,6 +20,12 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import z.caAuth.account.BindingType;
 import z.caAuth.banking.BankService;
+import z.caAuth.privates.PrivateBotMenu;
+import net.dv8tion.jda.api.interactions.callbacks.IReplyCallback;
+import net.dv8tion.jda.api.interactions.components.ActionRow;
+import net.dv8tion.jda.api.interactions.components.text.TextInput;
+import net.dv8tion.jda.api.interactions.components.text.TextInputStyle;
+import net.dv8tion.jda.api.interactions.modals.Modal;
 import z.caAuth.binding.BindingService;
 import z.caAuth.binding.PasswordService;
 import z.caAuth.binding.TwinkService;
@@ -68,6 +74,7 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
     private final DiscordSkinsMenu skinsMenu;
     private final DiscordTitulMenu titulMenu;
     private final TitulService titulService;
+    private final PrivateBotMenu privateMenu;
     private final boolean captureDiscordEvidence;
     private volatile ReportService reports;
     private DiscordReports reportTransport;
@@ -81,9 +88,11 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
     public DiscordBot(JavaPlugin plugin, BindingService bindingService, PasswordService passwordService,
                       TwinkService twinkService, DiscordBotMessages messagesConfig, RolesConfig rolesConfig, LoginConfirmationManager confirmationManager,
                       String token, String guildId, AuthConfig authConfig, SkinService skinService, SkinsConfig skinsConfig,
-                      SkinsBotMessages skinsBot, BankService bankService, TitulService titulService, boolean captureDiscordEvidence) {
+                      SkinsBotMessages skinsBot, BankService bankService, TitulService titulService,
+                      PrivateBotMenu privateMenu, boolean captureDiscordEvidence) {
         this.plugin = plugin;
         this.titulService = titulService;
+        this.privateMenu = privateMenu;
         this.captureDiscordEvidence = captureDiscordEvidence;
         this.confirmationManager = confirmationManager;
         this.messages = messagesConfig;
@@ -97,7 +106,7 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
         this.embeds = new DiscordEmbeds(messagesConfig);
         this.skinsMenu = new DiscordSkinsMenu(bindingService, skinService, skinsConfig, skinsBot, embeds);
         this.titulMenu = new DiscordTitulMenu(titulService, skinsBot, messagesConfig, embeds);
-        this.menu = new DiscordMenu(bindingService, passwordService, twinkService, messagesConfig, embeds, skinsMenu, skinsBot, roleService, bankService, titulMenu);
+        this.menu = new DiscordMenu(bindingService, passwordService, twinkService, messagesConfig, embeds, skinsMenu, skinsBot, roleService, bankService, titulMenu, privateMenu);
         this.messageHandler = new DiscordMessageHandler(bindingService, messagesConfig, roleService, embeds, menu, passwordService::isAvailable);
     }
 
@@ -338,6 +347,20 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
     @Override
     public void onButtonInteraction(ButtonInteractionEvent event) {
         String componentId = event.getComponentId();
+        if (privateMenu != null && PrivateBotMenu.handles(componentId)) {
+            if (componentId.equals(PrivateBotMenu.HOME)) {
+                menu.replyMenu(event);
+            } else {
+                String prompt = privateMenu.prompt(componentId);
+                if (prompt != null) {
+                    TextInput input = TextInput.create("value", prompt, TextInputStyle.SHORT).setMaxLength(100).build();
+                    event.replyModal(Modal.create(componentId, privateMenu.modalTitle()).addActionRow(input).build()).queue();
+                } else {
+                    showPrivates(event, componentId, null);
+                }
+            }
+            return;
+        }
         if(componentId.equals("rp:menu")) { menu.replyMenu(event,()->learnAdmin(event.getUser())); return; }
         if(componentId.startsWith("rp:custom:") && reports != null) {
             var input=net.dv8tion.jda.api.interactions.components.text.TextInput.create("duration",reports.text("durationLabel"),net.dv8tion.jda.api.interactions.components.text.TextInputStyle.SHORT).setMaxLength(10).build();
@@ -361,8 +384,10 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
             return;
         }
         if (componentId.startsWith(ReportService.PREFIX) && reports != null) {
+            var member = event.getMember();
+            String moderatorName = member == null ? event.getUser().getEffectiveName() : member.getEffectiveName();
             acknowledgeReport(event,hook -> {
-                reports.action(BindingType.DISCORD, event.getUser().getId(), componentId, view -> {
+                reports.action(BindingType.DISCORD, event.getUser().getId(), moderatorName, componentId, view -> {
                     replyReportPrivately(hook,event.getUser().getId(),view);
                 });
             });
@@ -390,6 +415,11 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
 
     @Override
     public void onModalInteraction(ModalInteractionEvent event) {
+        if (privateMenu != null && PrivateBotMenu.handles(event.getModalId())) {
+            var input = event.getValue("value");
+            showPrivates(event, event.getModalId(), input == null ? "" : input.getAsString());
+            return;
+        }
         if(event.getModalId().startsWith("report_duration:") && reports != null) {
             String context=event.getModalId().substring("report_duration:".length());
             String[] values=context.split(":");
@@ -414,6 +444,27 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
         }
     }
 
+    private void showPrivates(IReplyCallback event, String id, String input) {
+        event.deferReply(true).queue(hook -> {
+            java.util.function.Consumer<PrivateBotMenu.Screen> reply = screen -> {
+                List<ActionRow> rows = screen.rows().stream()
+                        .map(row -> ActionRow.of(row.stream()
+                                .map(button -> embeds.button(button.discordStyle(), button.id(), button.text()))
+                                .toList()))
+                        .toList();
+                hook.editOriginalEmbeds(embeds.embed(screen.type(), screen.title(), screen.text(),
+                                privateMenu.embedColor(screen.type())))
+                        .setAllowedMentions(List.of()).setComponents(rows).queue();
+            };
+            String sender = event.getUser().getId();
+            if (input == null) {
+                privateMenu.open(BindingType.DISCORD, sender, id, reply);
+            } else {
+                privateMenu.submit(BindingType.DISCORD, sender, id, input, reply);
+            }
+        });
+    }
+
     @Override
     public void onSlashCommandInteraction(SlashCommandInteractionEvent event) {
         if (event.getName().equals(DiscordMenu.COMMAND_NAME)) {
@@ -434,12 +485,22 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
             return;
         }
         learnAdmin(event.getAuthor());
-        if (reports != null && reports.config().enabled && !menu.isMenuText(event.getMessage().getContentRaw().trim())) {
+        String userId = event.getAuthor().getId();
+        String text = event.getMessage().getContentRaw();
+        if (menu.isMenuText(text.trim())) {
+            menu.sendMenu(event.getChannel(), userId);
+            return;
+        }
+        if (!event.getMessage().getAttachments().isEmpty() && skinsMenu.hasPendingPng(userId)) {
+            skinsMenu.handlePrivateMessage(event);
+            return;
+        }
+        if (reports != null && reports.config().enabled) {
             List<ReportService.Upload> uploads = event.getMessage().getAttachments().stream()
                     .map(a -> new ReportService.Upload(a.getFileName(), a.getSize(), () -> {
                         try (var stream = a.getProxy().download().get()) { return stream.readAllBytes(); }
                     })).toList();
-            reports.message(BindingType.DISCORD, event.getAuthor().getId(), event.getMessage().getContentRaw(), uploads,
+            reports.message(BindingType.DISCORD, userId, text, uploads,
                     view -> {
                         var reply = event.getChannel().sendMessageEmbeds(DiscordReports.embed(view,reports.config())).setAllowedMentions(List.of()).setComponents(DiscordReports.rows(view,reports.config()));
                         reply.queue(sent -> {
@@ -447,13 +508,13 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
                                 event.getChannel().sendFiles(FileUpload.fromData(evidence.bytes(), evidence.name())).queue();
                         });
                     },
-                    () -> messageHandler.handlePrivateMessage(event));
+                    () -> handlePrivateInput(event));
             return;
         }
-        if (menu.isMenuText(event.getMessage().getContentRaw().trim())) {
-            menu.sendMenu(event.getChannel(), event.getAuthor().getId());
-            return;
-        }
+        handlePrivateInput(event);
+    }
+
+    private void handlePrivateInput(MessageReceivedEvent event) {
         if (skinsMenu.hasPendingPng(event.getAuthor().getId())) {
             skinsMenu.handlePrivateMessage(event);
             return;

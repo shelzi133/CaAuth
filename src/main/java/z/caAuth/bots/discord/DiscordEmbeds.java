@@ -25,10 +25,17 @@ public class DiscordEmbeds {
     }
 
     public MessageEmbed embed(EmbedType type, String title, String text) {
+        return embed(type, title, text, null);
+    }
+
+    public MessageEmbed embed(EmbedType type, String title, String text, String color) {
         int override = Colors.containsHexColors(text) ? Colors.hexToInt(Colors.extractHexColor(text)) : -1;
+        if (override == -1) {
+            override = Colors.hexToInt(color);
+        }
         EmbedBuilder builder = new EmbedBuilder()
                 .setDescription(Colors.processDiscordColors(text))
-                .setColor(new Color(override != -1 ? override : configuredColor(type)));
+                .setColor(new Color(override >= 0 && override <= 0xFFFFFF ? override : configuredColor(type)));
         if (title != null && !title.isBlank()) {
             builder.setTitle(title);
         }

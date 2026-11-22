@@ -33,12 +33,13 @@ skins:
   layout:
     discord-actions-per-row: 5
     discord-twinks-per-row: 5
-    # Discord, главное меню: кнопки по порядку, в одном ряду. Доступно: manage, skins
+    # Discord, главное меню: кнопки по порядку, в том числе privates («Мои приваты»)
     discord-main:
     - manage
     - bank
     - skins
     - twink
+    - privates
     # Discord, меню управления аккаунтом: кнопки по порядку. Доступно: unbind, password, twink, back
     discord-manage:
     - unbind
@@ -53,12 +54,13 @@ skins:
     discord-skins-profiles-per-row: 3
     # Discord, скины: сколько аккаунтов в ряду при выборе (1-5)
     discord-skins-accounts-per-row: 2
-    # Telegram, главное меню: кнопки по порядку. Доступно: manage, skins
+    # Telegram, главное меню: кнопки по порядку, в том числе privates («Мои приваты»)
     telegram-main:
     - manage
     - bank
     - skins
     - twink
+    - privates
     # Telegram, главное меню: сколько кнопок в ряду (1-5)
     telegram-main-per-row: 2
     # Telegram, меню управления аккаунтом: кнопки по порядку. Доступно: unbind, password, twink, back

@@ -9,6 +9,7 @@ import org.telegram.telegrambots.meta.generics.BotSession;
 import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
 import z.caAuth.account.BindingType;
 import z.caAuth.banking.BankService;
+import z.caAuth.privates.PrivateBotMenu;
 import z.caAuth.binding.BindingService;
 import z.caAuth.binding.PasswordService;
 import z.caAuth.binding.TwinkService;
@@ -17,6 +18,7 @@ import z.caAuth.bots.telegram.TelegramBot;
 import z.caAuth.config.AuthConfig;
 import z.caAuth.config.DiscordBotMessages;
 import z.caAuth.config.MainConfig;
+import z.caAuth.config.PrivateBotMessages;
 import z.caAuth.config.RolesConfig;
 import z.caAuth.config.SkinsBotMessages;
 import z.caAuth.config.SkinsConfig;
@@ -58,6 +60,8 @@ public class BotManager {
     private final SkinsConfig skinsConfig;
     private final SkinsBotMessages skinsBot;
     private final BankService bankService;
+    private final PrivateBotMenu privateMenu;
+    private final PrivateBotMessages privateMessages;
     private final TitulService titulService;
     private final ReportService reports;
 
@@ -74,6 +78,8 @@ public class BotManager {
                       TwinkService twinkService, MainConfig mainConfig, SkinService skinService, SkinsConfig skinsConfig,
                       SkinsBotMessages skinsBot, BankService bankService, TitulService titulService, ReportService reports) {
         this.bankService = bankService;
+        this.privateMessages = new PrivateBotMessages(plugin);
+        this.privateMenu = PrivateBotMenu.connect(plugin, bindingService, mainConfig, privateMessages);
         this.titulService = titulService;
         this.reports = reports;
         this.plugin = plugin;
@@ -89,6 +95,10 @@ public class BotManager {
         this.skinService = skinService;
         this.skinsConfig = skinsConfig;
         this.skinsBot = skinsBot;
+    }
+
+    public boolean reloadPrivateMessages() {
+        return privateMessages.reload();
     }
 
     public void startBots() {
@@ -251,7 +261,8 @@ public class BotManager {
                     loginConfirmationManager,
                     authConfig.bots.discord.token,
                     authConfig.bots.discord.guildId,
-                    authConfig, skinService, skinsConfig, skinsBot, bankService, titulService, reports.config().captureDiscordEvidence);
+                    authConfig, skinService, skinsConfig, skinsBot, bankService, titulService, privateMenu,
+                    reports.config().captureDiscordEvidence);
             discordBot = bot;
             bot.start();
             if (bot.isRunning()) bot.attachReports(reports);
@@ -289,7 +300,8 @@ public class BotManager {
                         + proxy.host + ":" + proxy.port + " (" + proxy.type + ")");
             }
             TelegramBot bot = new TelegramBot(plugin, bindingService, passwordService, twinkService, telegramBotMessages, loginConfirmationManager,
-                    authConfig.bots.telegram.token, options, skinService, skinsConfig, skinsBot, bankService, titulService);
+                    authConfig.bots.telegram.token, options, skinService, skinsConfig, skinsBot, bankService, titulService,
+                    privateMenu);
             telegramBot = bot;
             TelegramBotsApi botsApi = new TelegramBotsApi(DefaultBotSession.class);
             telegramBotSession = botsApi.registerBot(bot);

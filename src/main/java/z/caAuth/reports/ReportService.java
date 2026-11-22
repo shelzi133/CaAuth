@@ -4,6 +4,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import z.caAuth.account.AccountManager;
 import z.caAuth.account.BindingType;
 import z.caAuth.admin.AdminAccounts;
+import z.caAuth.bots.discord.DiscordModeration;
 import z.caAuth.config.ReportsConfig;
 import z.caAuth.reports.ReportTransport.Choice;
 import z.caAuth.reports.ReportTransport.View;
@@ -37,12 +38,13 @@ public final class ReportService implements AutoCloseable {
     private record Input(long report, String action, long expires) {}
     public record Upload(String name, int size, Callable<byte[]> download) {}
 
-    public ReportService(JavaPlugin plugin, AccountManager accounts, AdminAccounts admins, ReportsConfig config) {
+    public ReportService(JavaPlugin plugin, AccountManager accounts, AdminAccounts admins, ReportsConfig config,
+                         DiscordModeration discordModeration) {
         this.plugin = plugin;
         this.accounts = accounts;
         this.admins = admins;
         this.config = config;
-        this.hook = new FlectoneReportsHook(plugin);
+        this.hook = new FlectoneReportsHook(plugin, discordModeration);
         try {
             config.validateLimits();
             this.store = new ReportStore(plugin.getDataFolder().toPath().resolve("db/reports.db"));
@@ -129,7 +131,7 @@ public final class ReportService implements AutoCloseable {
         store.transaction(()-> { for(var file:files) store.update("INSERT INTO report_evidence(report,name,data) VALUES(?,?,?)",report.id(),file.name(),file.bytes()); });
     }
 
-    public void action(BindingType type, String user, String action, Consumer<View> reply) {
+    public void action(BindingType type, String user, String moderatorName, String action, Consumer<View> reply) {
         execute(reply, () -> {
             if(type!=BindingType.DISCORD) { reply.accept(view("discordChannelOnly")); return; }
             if(action.equals("rp:notify")) {
@@ -167,7 +169,7 @@ public final class ReportService implements AutoCloseable {
                 case "confirm" -> {
                     Pending intent=pending.remove(key(type,user));
                     if(intent==null || intent.id()!=report.id()) { reply.accept(view("stale")); return; }
-                    decide(type,user,report,intent.action(),intent.seconds(),intent.reason(),reply);
+                    decide(type,user,report,intent.action(),intent.seconds(),intent.reason(),moderatorName,reply);
                 }
                 case "accept" -> reply.accept(new View(format("choose",report,Map.of()),List.of(
                         choice("ban","punish:"+report.id()+":BAN"),choice("mute","punish:"+report.id()+":MUTE"),
@@ -316,10 +318,11 @@ public final class ReportService implements AutoCloseable {
     }
 
     private void decide(BindingType type,String user,Report report,String decision,long seconds,Consumer<View> reply) throws Exception {
-        decide(type,user,report,decision,seconds,"",reply);
+        decide(type,user,report,decision,seconds,"",null,reply);
     }
 
-    private void decide(BindingType type,String user,Report report,String decision,long seconds,String reason,Consumer<View> reply) throws Exception {
+    private void decide(BindingType type, String user, Report report, String decision, long seconds, String reason,
+                        String moderatorName, Consumer<View> reply) throws Exception {
         requireAdmin(type,user);
         if(!report.open() || report.platform()!=BindingType.DISCORD) { reply.accept(view("stale")); return; }
         boolean punish=Set.of("BAN","MUTE","WARN").contains(decision);
@@ -330,7 +333,8 @@ public final class ReportService implements AutoCloseable {
             FlectoneReportsHook.Result applied;
             try {
                 
-                applied=plugin.getServer().getScheduler().callSyncMethod(plugin,() -> hook.punish(intent, intent.reason().replace("<", "\\<"))).get(30,TimeUnit.SECONDS);
+                applied = plugin.getServer().getScheduler().callSyncMethod(plugin,
+                        () -> hook.punish(intent, intent.reason().replace("<", "\\<"), moderatorName)).get(30, TimeUnit.SECONDS);
             } catch(Exception e) {
                 plugin.getLogger().warning("Report #"+report.id()+" punishment outcome uncertain: "+e.getClass().getSimpleName());
                 reply.accept(new View(format("uncertain",intent,Map.of()),List.of()).at("error")); return;

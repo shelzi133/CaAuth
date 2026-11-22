@@ -38,7 +38,7 @@ public class AccountManager {
     }
 
     public String getBindingId(UUID playerUUID, BindingType type) {
-        return getBindingType(playerUUID) == type ? storage.getBindingId(playerUUID) : null;
+        return type == null ? null : storage.getBindingId(playerUUID, type.getId());
     }
 
     public UUID getPlayerByBinding(BindingType type, String bindingId) {
@@ -102,7 +102,11 @@ public class AccountManager {
     }
 
     public boolean isNameBound(String playerName) {
-        return storage.getBoundPlayerByName(playerName) != null;
+        return getBoundPlayerByName(playerName) != null;
+    }
+
+    public UUID getBoundPlayerByName(String playerName) {
+        return storage.getBoundPlayerByName(playerName);
     }
 
     public boolean isTwink(UUID playerUUID) {

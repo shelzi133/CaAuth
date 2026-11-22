@@ -4,6 +4,7 @@ import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMa
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 import z.caAuth.account.BindingType;
 import z.caAuth.banking.BankService;
+import z.caAuth.privates.PrivateBotMenu;
 import z.caAuth.binding.BindingService;
 import z.caAuth.binding.PasswordService;
 import z.caAuth.binding.TwinkService;
@@ -54,12 +55,15 @@ public class TelegramMenu {
     private final BankService bankService;
     private final Map<String, Long> awaitingTransfer = new ConcurrentHashMap<>();
     private final TelegramTitulMenu titulMenu;
+    private final PrivateBotMenu privateMenu;
 
     public TelegramMenu(BindingService bindingService, PasswordService passwordService, TwinkService twinkService,
                         TelegramBotMessages messagesConfig, TelegramSender sender, TelegramSkinsMenu skinsMenu,
-                        SkinsBotMessages skinsBot, BankService bankService, TelegramTitulMenu titulMenu) {
+                        SkinsBotMessages skinsBot, BankService bankService, TelegramTitulMenu titulMenu,
+                        PrivateBotMenu privateMenu) {
         this.bankService = bankService;
         this.titulMenu = titulMenu;
+        this.privateMenu = privateMenu;
         this.bindingService = bindingService;
         this.passwordService = passwordService;
         this.twinkService = twinkService;
@@ -144,7 +148,14 @@ public class TelegramMenu {
     }
 
     private List<List<InlineKeyboardButton>> mainMenuRows(String telegramId) {
-        List<List<InlineKeyboardButton>> rows = menuRows(skinsBot.skins.layout.telegramMain, skinsBot.skins.layout.telegramMainPerRow);
+        List<String> keys = skinsBot.skins.layout.telegramMain;
+        List<List<InlineKeyboardButton>> rows = menuRows(keys.stream().distinct().toList(), skinsBot.skins.layout.telegramMainPerRow);
+        if (!keys.contains(PrivateBotMenu.MENU_KEY)) {
+            InlineKeyboardButton privates = privateMenuButton();
+            if (privates != null) {
+                rows.add(row(privates));
+            }
+        }
         InlineKeyboardButton titul = titulMenu.menuButton(telegramId);
         if (titul != null) {
             rows.add(row(titul));
@@ -171,6 +182,7 @@ public class TelegramMenu {
         return switch (key) {
             case "manage" -> button(messagesConfig.getMenuManageButton(), ACTION_MANAGE);
             case "skins" -> skinsMenu.menuButton();
+            case PrivateBotMenu.MENU_KEY -> privateMenuButton();
             case "unbind" -> button(messagesConfig.getMenuUnbindButton(), ACTION_UNBIND);
             case "password" -> passwordService.isAvailable() ? button(messagesConfig.getMenuPasswordButton(), ACTION_PASSWORD) : null;
             case "twink" -> twinkService.isAvailable() ? button(messagesConfig.getMenuTwinkButton(), ACTION_TWINK) : null;
@@ -178,6 +190,16 @@ public class TelegramMenu {
             case "back" -> button(messagesConfig.getMenuBackButton(), ACTION_BACK);
             default -> null;
         };
+    }
+
+    private InlineKeyboardButton privateMenuButton() {
+        if (privateMenu == null || !privateMenu.isEnabled()) {
+            return null;
+        }
+        var button = privateMenu.mainButton();
+        InlineKeyboardButton item = new InlineKeyboardButton(button.text());
+        item.setCallbackData(button.id());
+        return item;
     }
 
     public boolean isAwaitingNick(String telegramId) {

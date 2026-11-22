@@ -178,7 +178,7 @@ public class SkinsBotMessages extends OkaeriConfig {
             public int discordActionsPerRow = 5;
             public int discordTwinksPerRow = 5;
             @Comment("Discord, главное меню: кнопки по порядку, в одном ряду. Доступно: manage, skins")
-            public List<String> discordMain = List.of("manage", "skins", "twink", "bank");
+            public List<String> discordMain = List.of("manage", "skins", "twink", "bank", "privates");
             @Comment("Discord, меню управления аккаунтом: кнопки по порядку. Доступно: unbind, password, twink, back")
             public List<String> discordManage = List.of("unbind", "password", "sync", "back");
             @Comment("Discord, главное меню: сколько кнопок в ряду (1-5)")
@@ -190,7 +190,7 @@ public class SkinsBotMessages extends OkaeriConfig {
             @Comment("Discord, скины: сколько аккаунтов в ряду при выборе (1-5)")
             public int discordSkinsAccountsPerRow = 5;
             @Comment("Telegram, главное меню: кнопки по порядку. Доступно: manage, skins")
-            public List<String> telegramMain = List.of("manage", "skins", "twink", "bank");
+            public List<String> telegramMain = List.of("manage", "skins", "twink", "bank", "privates");
             @Comment("Telegram, главное меню: сколько кнопок в ряду (1-5)")
             public int telegramMainPerRow = 2;
             @Comment("Telegram, меню управления аккаунтом: кнопки по порядку. Доступно: unbind, password, twink, back")

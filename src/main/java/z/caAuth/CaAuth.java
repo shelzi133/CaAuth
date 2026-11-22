@@ -17,6 +17,7 @@ import z.caAuth.binding.PasswordService;
 import z.caAuth.binding.PlayerKicker;
 import z.caAuth.binding.TwinkService;
 import z.caAuth.bots.BotManager;
+import z.caAuth.bots.discord.DiscordModeration;
 import z.caAuth.bots.discord.role.ActiveRoleService;
 import z.caAuth.bots.discord.role.ActiveRoleSyncScheduler;
 import z.caAuth.commands.ActivityPlayerCommand;
@@ -36,6 +37,7 @@ import z.caAuth.config.SkinsConfig;
 import z.caAuth.config.TelegramBotMessages;
 import z.caAuth.config.ReportsConfig;
 import z.caAuth.reports.ReportService;
+import z.caAuth.integration.flectone.FlectoneModerationListener;
 import z.caAuth.integration.luckperms.LuckPermsRoleListener;
 import z.caAuth.integration.plan.PlanHook;
 import z.caAuth.integration.plan.PlaytimeProvider;
@@ -74,6 +76,7 @@ public final class CaAuth extends JavaPlugin {
     private SkinsGui skinsGui;
 
     private BotManager botManager;
+    private FlectoneModerationListener flectoneModerationListener;
     private TitulService titulService;
     private VelocityBridge velocityBridge;
 
@@ -100,6 +103,9 @@ public final class CaAuth extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (flectoneModerationListener != null) {
+            flectoneModerationListener.close();
+        }
         if (velocityBridge != null) {
             velocityBridge.stop();
         }
@@ -142,10 +148,13 @@ public final class CaAuth extends JavaPlugin {
                         accountManager.getBindingId(account), account, slot), authMessagesConfig);
         titulService = new TitulService(this, mainConfig, skinsBotMessages, accountManager,
                 new AdminAccounts(this, mainConfig), type -> botManager.getBot(type));
-        reportService = new ReportService(this, accountManager, titulService.admins(), reportsConfig);
+        DiscordModeration discordModeration = new DiscordModeration(this, mainConfig, accountManager,
+                () -> botManager.getDiscordBot());
+        reportService = new ReportService(this, accountManager, titulService.admins(), reportsConfig, discordModeration);
         botManager = new BotManager(this, authConfig, loginConfirmationManager, telegramBotMessages, discordBotMessages,
                 rolesConfig, bindingService, passwordService, twinkService, mainConfig, skinService, skinsConfig,
                 skinsBotMessages, new BankService(this, mainConfig), titulService, reportService);
+        hookFlectoneModeration(discordModeration);
         titulService.start();
 
         if (authConfig.bots.loginConfirmation.enabled) {
@@ -153,6 +162,21 @@ public final class CaAuth extends JavaPlugin {
                     + authConfig.bots.loginConfirmation.intervalHours + " ч., таймаут: "
                     + authConfig.bots.loginConfirmation.timeoutSeconds + " сек.)");
         }
+    }
+
+    private void hookFlectoneModeration(DiscordModeration discordModeration) {
+        getServer().getScheduler().runTask(this, () -> {
+            try {
+                if (getServer().getPluginManager().isPluginEnabled("FlectonePulse")) {
+                    flectoneModerationListener = FlectoneModerationListener.register(discordModeration);
+                }
+                if (flectoneModerationListener == null && mainConfig.module.flectoneModeration.enabled) {
+                    getLogger().warning("FlectonePulse отсутствует или его API не готов к регистрации наказаний.");
+                }
+            } catch (LinkageError | RuntimeException error) {
+                getLogger().log(Level.WARNING, "Не удалось подключить события FlectonePulse для синхронизации наказаний", error);
+            }
+        });
     }
 
     private void startBots() {

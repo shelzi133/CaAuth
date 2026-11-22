@@ -100,6 +100,11 @@ public class CaAuthCommand {
         rolesConfig.reload();
         mainConfig.reload();
 
+        if (!botManager.reloadPrivateMessages()) {
+            sender.sendMessage(authMessagesConfig.getErrorPrefix()
+                    + "Не удалось перезагрузить module/privates/privates-messages.yml");
+        }
+
         if (!skinsReloaded) {
             sender.sendMessage(authMessagesConfig.getErrorPrefix()
                     + "Не удалось перезагрузить конфиг скинов (skins/skins-config.yml)");

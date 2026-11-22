@@ -113,6 +113,10 @@ public class BindingService {
         return accountManager.getPlayerByBinding(type, bindingId);
     }
 
+    public UUID getBoundPlayerByName(String playerName) {
+        return accountManager.getBoundPlayerByName(playerName);
+    }
+
     public String getDiscordId(UUID playerUUID) {
         if (accountManager.isTwink(playerUUID)) {
             return null;
