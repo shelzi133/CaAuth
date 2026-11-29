@@ -144,7 +144,7 @@ public final class CaAuth extends JavaPlugin {
     }
 
     private void initServices() {
-        accountRepository = new AccountRepository(getDataFolder(), getLogger());
+        accountRepository = new AccountRepository(getDataFolder(), getLogger(), mainConfig.database);
         accountManager = new AccountManager(accountRepository, authConfig);
         VelocityClient velocityClient = new VelocityClient(mainConfig, getLogger());
         CodeAttemptLimiter attemptLimiter = new CodeAttemptLimiter(authConfig);
@@ -199,6 +199,10 @@ public final class CaAuth extends JavaPlugin {
         velocityBridge.start();
     }
 
+    public AccountRepository accountRepository() {
+        return accountRepository;
+    }
+
     private void registerCommands() {
         RegisteredPlayerNames registeredPlayerNames = new RegisteredPlayerNames(this, accountManager);
         registeredPlayerNames.refreshAsync();
@@ -210,6 +214,7 @@ public final class CaAuth extends JavaPlugin {
                 .build();
 
         lamp.register(
+                new z.caAuth.commands.DatabaseCommands(this, accountRepository),
                 new BindingCommand(this, accountManager, authMessagesConfig, mainConfig),
                 new UnbindCommand(this, accountManager, bindingService, authMessagesConfig),
                 new ActivityPlayerCommand(this,

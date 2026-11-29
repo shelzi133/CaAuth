@@ -1,6 +1,12 @@
 package z.caAuth.account;
 
+import z.caAuth.config.MainConfig;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.security.SecureRandom;
 import java.sql.*;
 import java.util.ArrayList;
@@ -13,6 +19,9 @@ import java.util.logging.Logger;
 
 public class AccountRepository {
     private final File dbFile;
+    private final MainConfig.Database database;
+    private final boolean mysql;
+    private static final List<String> TABLES = List.of("accounts", "activerole", "twink_invites", "skin_profiles");
     private final Logger logger;
     private final SecureRandom random = new SecureRandom();
     private Connection connection;
@@ -27,8 +36,14 @@ public class AccountRepository {
         T map(ResultSet rs) throws SQLException;
     }
 
-    public AccountRepository(File dataFolder, Logger logger) {
-        this.dbFile = new File(dataFolder, "db/accounts.db");
+    public AccountRepository(File dataFolder, Logger logger, MainConfig.Database database) {
+        this(new File(dataFolder, "db/accounts.db"), logger, database, database.mysql);
+    }
+
+    private AccountRepository(File file, Logger logger, MainConfig.Database database, boolean mysql) {
+        this.database = database;
+        this.mysql = mysql;
+        this.dbFile = file;
         this.logger = logger;
         initializeDatabase();
     }
@@ -38,11 +53,24 @@ public class AccountRepository {
             dbFile.getParentFile().mkdirs();
             createTables();
         } catch (SQLException e) {
-            logger.log(Level.SEVERE, "Ошибка при инициализации базы данных", e);
+            close();
+            throw new IllegalStateException("Ошибка при инициализации базы данных", e);
         }
     }
 
     private synchronized void createTables() throws SQLException {
+        if (mysql) {
+            try (Statement stmt = getConnection().createStatement()) {
+                for (String definition : List.of(
+                    "accounts (player_uuid VARCHAR(36) PRIMARY KEY, bound INT DEFAULT 0, binding_type VARCHAR(32), binding_id VARCHAR(191), pending_code VARCHAR(64), last_confirmed_at BIGINT DEFAULT 0, created_at BIGINT DEFAULT (UNIX_TIMESTAMP()), updated_at BIGINT DEFAULT (UNIX_TIMESTAMP()), last_confirmed_ip VARCHAR(64), player_name VARCHAR(191), pending_code_created_at BIGINT DEFAULT 0, owner_uuid VARCHAR(36), INDEX(binding_id), INDEX(owner_uuid))",
+                    "activerole (player_uuid VARCHAR(36) PRIMARY KEY, overridden INT DEFAULT 0)",
+                    "twink_invites (twink_name VARCHAR(191) PRIMARY KEY, real_name VARCHAR(191) NOT NULL, owner_uuid VARCHAR(36) NOT NULL, code VARCHAR(64) NOT NULL, created_at BIGINT NOT NULL)",
+                    "skin_profiles (player_uuid VARCHAR(36) NOT NULL, slot INT NOT NULL, source TEXT NOT NULL, input TEXT NOT NULL, skin_id TEXT NOT NULL, skin_type TEXT NOT NULL, variant TEXT NOT NULL, texture_value MEDIUMTEXT NOT NULL, texture_signature TEXT, updated_at BIGINT DEFAULT (UNIX_TIMESTAMP()), PRIMARY KEY(player_uuid,slot))")) {
+                    stmt.execute("CREATE TABLE IF NOT EXISTS " + definition + " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                }
+            }
+            return;
+        }
         String createTableSQL = """
             CREATE TABLE IF NOT EXISTS accounts (
                 player_uuid TEXT PRIMARY KEY,
@@ -118,13 +146,32 @@ public class AccountRepository {
 
     private Connection getConnection() throws SQLException {
         if (connection == null || connection.isClosed()) {
-            connection = DriverManager.getConnection("jdbc:sqlite:" + dbFile.getAbsolutePath());
+            if (mysql) {
+                if (!database.url.startsWith("jdbc:mysql://")) throw new SQLException("Ожидается URL jdbc:mysql://");
+                try {
+                    Class.forName("com.mysql.cj.jdbc.Driver");
+                } catch (ClassNotFoundException e) {
+                    throw new SQLException("Драйвер MySQL недоступен", e);
+                }
+                connection = DriverManager.getConnection(database.url, database.username, database.password);
+            } else {
+                connection = DriverManager.getConnection("jdbc:sqlite:" + dbFile.getAbsolutePath());
+            }
         }
         return connection;
     }
 
+    private String dialect(String sql) {
+        if (!mysql) return sql;
+        return sql.replace("strftime('%s', 'now')", "UNIX_TIMESTAMP()")
+                .replace(" COLLATE NOCASE", "")
+                .replace("INSERT OR REPLACE", "REPLACE")
+                .replaceAll("ON CONFLICT\\([^)]+\\) DO UPDATE SET", "ON DUPLICATE KEY UPDATE")
+                .replaceAll("excluded\\.([a-z_]+)", "VALUES($1)");
+    }
+
     private synchronized <T> T queryOne(String sql, Binder binder, RowMapper<T> mapper, T fallback, String error) {
-        try (PreparedStatement pstmt = getConnection().prepareStatement(sql)) {
+        try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
             binder.bind(pstmt);
             try (ResultSet rs = pstmt.executeQuery()) {
                 return rs.next() ? mapper.map(rs) : fallback;
@@ -137,7 +184,7 @@ public class AccountRepository {
 
     private synchronized <T> List<T> queryList(String sql, Binder binder, RowMapper<T> mapper, String error) {
         List<T> result = new ArrayList<>();
-        try (PreparedStatement pstmt = getConnection().prepareStatement(sql)) {
+        try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
             binder.bind(pstmt);
             try (ResultSet rs = pstmt.executeQuery()) {
                 while (rs.next()) {
@@ -151,7 +198,7 @@ public class AccountRepository {
     }
 
     private synchronized void update(String sql, Binder binder, String error) {
-        try (PreparedStatement pstmt = getConnection().prepareStatement(sql)) {
+        try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
             binder.bind(pstmt);
             pstmt.executeUpdate();
         } catch (SQLException e) {
@@ -189,7 +236,7 @@ public class AccountRepository {
     public synchronized Map<UUID, String> getBindingsByType(String type) {
         String sql = "SELECT player_uuid, binding_id FROM accounts WHERE bound = 1 AND owner_uuid IS NULL AND binding_type = ? AND binding_id IS NOT NULL";
         Map<UUID, String> result = new LinkedHashMap<>();
-        try (PreparedStatement pstmt = getConnection().prepareStatement(sql)) {
+        try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
             pstmt.setString(1, type);
             try (ResultSet rs = pstmt.executeQuery()) {
                 while (rs.next()) {
@@ -205,7 +252,7 @@ public class AccountRepository {
     public synchronized List<String> getRegisteredPlayerNames() {
         String sql = "SELECT player_name FROM accounts WHERE bound = 1 AND player_name IS NOT NULL AND player_name != '' ORDER BY player_name COLLATE NOCASE";
         List<String> result = new ArrayList<>();
-        try (PreparedStatement pstmt = getConnection().prepareStatement(sql);
+        try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql));
              ResultSet rs = pstmt.executeQuery()) {
             while (rs.next()) {
                 result.add(rs.getString("player_name"));
@@ -504,6 +551,136 @@ public class AccountRepository {
         return new SkinProfile(rs.getInt("slot"), SkinSource.valueOf(rs.getString("source")),
                 rs.getString("input"), rs.getString("skin_id"), rs.getString("skin_type"),
                 rs.getString("variant"), rs.getString("texture_value"), rs.getString("texture_signature"));
+    }
+
+    private Path backupDirectory() {
+        return dbFile.toPath().getParent().resolve("backups");
+    }
+
+    public static String generatedName() {
+        return LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss_SSS"));
+    }
+
+    private Path backupFile(String name) {
+        if (!name.matches("[\\p{L}0-9_-]{1,80}")) throw new IllegalArgumentException("Допустимы буквы, цифры, дефис и подчёркивание");
+        return backupDirectory().resolve(name + ".db");
+    }
+
+    public List<String> backups() throws IOException {
+        if (!Files.isDirectory(backupDirectory())) return List.of();
+        try (var files = Files.list(backupDirectory())) {
+            return files.filter(Files::isRegularFile).map(path -> path.getFileName().toString())
+                    .filter(name -> name.endsWith(".db")).map(name -> name.substring(0, name.length() - 3))
+                    .sorted(java.util.Comparator.reverseOrder()).toList();
+        }
+    }
+
+    public synchronized String save(String requested) throws SQLException, IOException {
+        String name = requested == null ? generatedName() : requested;
+        Path destination = backupFile(name);
+        Files.createDirectories(backupDirectory());
+        Path temporary = Files.createTempFile(backupDirectory(), ".saving-", ".tmp");
+        try {
+            AccountRepository backup = new AccountRepository(temporary.toFile(), logger, database, false);
+            try {
+                copyTables(getConnection(), backup.getConnection(), true);
+            } finally {
+                backup.close();
+            }
+            Files.move(temporary, destination);
+            return name;
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    public synchronized void restore(String name) throws SQLException, IOException {
+        Path file = backupFile(name);
+        if (!Files.isRegularFile(file)) throw new IOException("Сейв не найден");
+        try (Connection source = DriverManager.getConnection("jdbc:sqlite:" + file.toUri() + "?mode=ro")) {
+            copyTables(source, getConnection(), true);
+        }
+    }
+
+    public synchronized void transfer(boolean importing) throws SQLException {
+        if (!mysql) throw new SQLException("Сначала включите MySQL в конфиге и перезапустите сервер");
+        if (importing && !dbFile.isFile()) throw new SQLException("Локальная база отсутствует");
+        AccountRepository local = new AccountRepository(dbFile, logger, database, false);
+        try {
+            if (importing) copyTables(local.getConnection(), getConnection(), false);
+            else copyTables(getConnection(), local.getConnection(), false);
+        } finally {
+            local.close();
+        }
+    }
+
+    private static void copyTables(Connection source, Connection target, boolean replaceAll) throws SQLException {
+        source.setAutoCommit(false);
+        try {
+            target.setAutoCommit(false);
+            try {
+                for (String table : TABLES) {
+                    try (Statement statement = source.createStatement();
+                         ResultSet rows = statement.executeQuery("SELECT * FROM " + table);
+                         Statement destination = target.createStatement();
+                         ResultSet schema = destination.executeQuery("SELECT * FROM " + table + " WHERE 1=0")) {
+                        List<String> columns = new ArrayList<>();
+                        for (int i = 1; i <= schema.getMetaData().getColumnCount(); i++) {
+                            String column = schema.getMetaData().getColumnName(i);
+                            rows.findColumn(column);
+                            columns.add(column);
+                        }
+                        String placeholders = String.join(",", java.util.Collections.nCopies(columns.size(), "?"));
+                        String insert = "REPLACE INTO " + table + " (" + String.join(",", columns) + ") VALUES (" + placeholders + ")";
+                        try (PreparedStatement write = target.prepareStatement(insert); Statement clear = target.createStatement()) {
+                            if (replaceAll) clear.executeUpdate("DELETE FROM " + table);
+                            while (rows.next()) {
+                                for (int i = 0; i < columns.size(); i++) write.setObject(i + 1, rows.getObject(columns.get(i)));
+                                write.executeUpdate();
+                            }
+                        }
+                    }
+                }
+                target.commit();
+            } finally {
+                target.rollback();
+                target.setAutoCommit(true);
+            }
+        } finally {
+            source.rollback();
+            source.setAutoCommit(true);
+        }
+    }
+
+    public synchronized void deletePlayer(String name) throws SQLException {
+        Connection db = getConnection();
+        db.setAutoCommit(false);
+        try (PreparedStatement lookup = db.prepareStatement("SELECT player_uuid FROM accounts WHERE LOWER(player_name)=LOWER(?)")) {
+            lookup.setString(1, name);
+            String id;
+            try (ResultSet rows = lookup.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Игрок не найден");
+                id = rows.getString(1);
+                if (rows.next()) throw new SQLException("Найдено несколько аккаунтов с таким ником");
+            }
+            for (String sql : List.of("DELETE FROM skin_profiles WHERE player_uuid=?", "DELETE FROM activerole WHERE player_uuid=?",
+                    "DELETE FROM twink_invites WHERE owner_uuid=?", "DELETE FROM accounts WHERE player_uuid=?",
+                    "UPDATE accounts SET owner_uuid=NULL, bound=0, binding_id=NULL, binding_type=NULL WHERE owner_uuid=?")) {
+                try (PreparedStatement delete = db.prepareStatement(sql)) {
+                    delete.setString(1, id);
+                    delete.executeUpdate();
+                }
+            }
+            try (PreparedStatement invites = db.prepareStatement("DELETE FROM twink_invites WHERE LOWER(twink_name)=LOWER(?) OR LOWER(real_name)=LOWER(?)")) {
+                invites.setString(1, name);
+                invites.setString(2, name);
+                invites.executeUpdate();
+            }
+            db.commit();
+        } finally {
+            db.rollback();
+            db.setAutoCommit(true);
+        }
     }
 
     public synchronized void close() {

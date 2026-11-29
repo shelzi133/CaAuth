@@ -13,6 +13,16 @@ import java.util.UUID;
 @Names(strategy = NameStrategy.HYPHEN_CASE, modifier = NameModifier.TO_LOWER_CASE)
 public class MainConfig extends OkaeriConfig {
 
+    @Comment("База аккаунтов. После изменения подключения перезапустите сервер.")
+    public Database database = new Database();
+
+    public static class Database extends OkaeriConfig {
+        public boolean mysql = false;
+        public String url = "jdbc:mysql://localhost:3306/caauth";
+        public String username = "caauth";
+        public String password = "";
+    }
+
     public BotConnections bots = new BotConnections();
 
     public static class BotConnections extends OkaeriConfig {

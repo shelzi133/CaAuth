@@ -1,6 +1,8 @@
 name: CaAuth
 version: '${version}'
 main: z.caAuth.CaAuth
+libraries:
+  - com.mysql:mysql-connector-j:8.4.0
 softdepend: [LuckPerms, Plan, PlaceholderAPI, SuperVanish, PremiumVanish, SkinsRestorer, CalistoBanking, CaTitul, FlectonePulse, CaPrivateChunk]
 api-version: '26.3'
 description: Привязка аккаунта к Discord/Telegram + переподтверждение входа
