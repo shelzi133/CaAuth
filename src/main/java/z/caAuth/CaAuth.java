@@ -31,6 +31,8 @@ import z.caAuth.config.AuthMessagesConfig;
 import z.caAuth.config.ConfigLoader;
 import z.caAuth.config.DiscordBotMessages;
 import z.caAuth.config.MainConfig;
+import z.caAuth.config.FpConfig;
+import z.caAuth.config.FpMessages;
 import z.caAuth.config.RolesConfig;
 import z.caAuth.config.SkinsBotMessages;
 import z.caAuth.config.SkinsConfig;
@@ -56,6 +58,8 @@ import java.util.logging.Logger;
 public final class CaAuth extends JavaPlugin {
 
     private MainConfig mainConfig;
+    private FpConfig fpConfig;
+    private FpMessages fpMessages;
     private AuthConfig authConfig;
     private AuthMessagesConfig authMessagesConfig;
     private TelegramBotMessages telegramBotMessages;
@@ -121,6 +125,7 @@ public final class CaAuth extends JavaPlugin {
 
     private void loadConfigs() {
         mainConfig = ConfigLoader.load(this, MainConfig.class, "config.yml");
+        reloadFlectone();
         authConfig = ConfigLoader.load(this, AuthConfig.class, "auth/auth-config.yml");
         authMessagesConfig = ConfigLoader.load(this, AuthMessagesConfig.class, "auth/auth-messages.yml");
         rolesConfig = ConfigLoader.load(this, RolesConfig.class, "bots/roles.yml");
@@ -129,6 +134,13 @@ public final class CaAuth extends JavaPlugin {
         reportsConfig = ConfigLoader.load(this, ReportsConfig.class, "reports/reports.yml");
         telegramBotMessages = new TelegramBotMessages(this);
         discordBotMessages = new DiscordBotMessages(this);
+    }
+
+    private void reloadFlectone() {
+        FpConfig config = ConfigLoader.load(this, FpConfig.class, "module/flectonepulse/fp-config.yml");
+        FpMessages messages = ConfigLoader.load(this, FpMessages.class, "module/flectonepulse/fp-messages.yml");
+        fpConfig = config;
+        fpMessages = messages;
     }
 
     private void initServices() {
@@ -148,7 +160,7 @@ public final class CaAuth extends JavaPlugin {
                         accountManager.getBindingId(account), account, slot), authMessagesConfig);
         titulService = new TitulService(this, mainConfig, skinsBotMessages, accountManager,
                 new AdminAccounts(this, mainConfig), type -> botManager.getBot(type));
-        DiscordModeration discordModeration = new DiscordModeration(this, mainConfig, accountManager,
+        DiscordModeration discordModeration = new DiscordModeration(this, () -> mainConfig.module.flectonepulse.enabled, () -> fpConfig, () -> fpMessages, accountManager,
                 () -> botManager.getDiscordBot());
         reportService = new ReportService(this, accountManager, titulService.admins(), reportsConfig, discordModeration);
         botManager = new BotManager(this, authConfig, loginConfirmationManager, telegramBotMessages, discordBotMessages,
@@ -170,7 +182,7 @@ public final class CaAuth extends JavaPlugin {
                 if (getServer().getPluginManager().isPluginEnabled("FlectonePulse")) {
                     flectoneModerationListener = FlectoneModerationListener.register(discordModeration);
                 }
-                if (flectoneModerationListener == null && mainConfig.module.flectoneModeration.enabled) {
+                if (flectoneModerationListener == null && mainConfig.module.flectonepulse.enabled) {
                     getLogger().warning("FlectonePulse отсутствует или его API не готов к регистрации наказаний.");
                 }
             } catch (LinkageError | RuntimeException error) {
@@ -205,7 +217,7 @@ public final class CaAuth extends JavaPlugin {
                 new SkinsCommand(skinsGui, skinService, skinsConfig, authMessagesConfig),
                 new CaAuthCommand(this, authConfig, authMessagesConfig, discordBotMessages,
                         telegramBotMessages, rolesConfig, accountManager, mainConfig, botManager,
-                        new BindingLookup(accountManager, botManager), skinsConfig, skinsBotMessages, reportService, reportsConfig));
+                        new BindingLookup(accountManager, botManager), skinsConfig, skinsBotMessages, reportService, reportsConfig, this::reloadFlectone));
     }
 
     private void registerListeners() {

@@ -42,6 +42,7 @@ public class CaAuthCommand {
     private final AuthConfig authConfig;
     private final AuthMessagesConfig authMessagesConfig;
     private final DiscordBotMessages discordBotMessages;
+    private final Runnable reloadFlectone;
     private final MainConfig mainConfig;
     private final TelegramBotMessages telegramBotMessages;
     private final RolesConfig rolesConfig;
@@ -57,7 +58,8 @@ public class CaAuthCommand {
                          DiscordBotMessages discordBotMessages, TelegramBotMessages telegramBotMessages,
                          RolesConfig rolesConfig, AccountManager accountManager, MainConfig mainConfig,
                          BotManager botManager, BindingLookup lookup, SkinsConfig skinsConfig,
-                         SkinsBotMessages skinsBotMessages, ReportService reportService, ReportsConfig reportsConfig) {
+                         SkinsBotMessages skinsBotMessages, ReportService reportService, ReportsConfig reportsConfig, Runnable reloadFlectone) {
+        this.reloadFlectone = reloadFlectone;
         this.plugin = plugin;
         this.authConfig = authConfig;
         this.authMessagesConfig = authMessagesConfig;
@@ -89,31 +91,36 @@ public class CaAuthCommand {
     public void reload(BukkitCommandActor actor) {
         CommandSender sender = actor.sender();
 
+        try {
+            reloadFlectone.run();
+        } catch (IllegalStateException error) {
+            plugin.getLogger().log(java.util.logging.Level.WARNING, "Ошибка загрузки настроек FlectonePulse", error);
+            sender.sendMessage(authMessagesConfig.getErrorPrefix() + error.getMessage());
+            return;
+        }
         boolean authReloaded = authConfig.reload();
         boolean skinsReloaded = skinsConfig.reload();
-        skinsBotMessages.reload();
+        boolean skinsMessagesReloaded = skinsBotMessages.reload();
         reportService.reload(ConfigLoader.load(plugin, ReportsConfig.class, "reports/reports.yml"));
 
-        authMessagesConfig.reload();
+        boolean messagesReloaded = authMessagesConfig.reload();
         telegramBotMessages.reload();
         discordBotMessages.reload();
         rolesConfig.reload();
-        mainConfig.reload();
-
-        if (!botManager.reloadPrivateMessages()) {
-            sender.sendMessage(authMessagesConfig.getErrorPrefix()
-                    + "Не удалось перезагрузить module/privates/privates-messages.yml");
-        }
-
-        if (!skinsReloaded) {
-            sender.sendMessage(authMessagesConfig.getErrorPrefix()
-                    + "Не удалось перезагрузить конфиг скинов (skins/skins-config.yml)");
-        }
-        if (authReloaded) {
+        boolean mainReloaded = mainConfig.reload();
+        boolean privateReloaded = botManager.reloadPrivateMessages();
+        var failed = new java.util.ArrayList<String>();
+        if (!mainReloaded) failed.add("config.yml");
+        if (!authReloaded) failed.add("module/auth/auth-config.yml");
+        if (!messagesReloaded) failed.add("messages.yml");
+        if (!skinsReloaded) failed.add("module/skins/skins-config.yml");
+        if (!skinsMessagesReloaded) failed.add("настройки сообщений ботов");
+        if (!privateReloaded) failed.add("module/privates/privates-messages.yml");
+        if (failed.isEmpty()) {
             sender.sendMessage(authMessagesConfig.getConfigReloaded());
         } else {
             sender.sendMessage(authMessagesConfig.getErrorPrefix()
-                    + "Не удалось перезагрузить config.yml, проверьте структуру файла");
+                    + "Не удалось перезагрузить: " + String.join(", ", failed));
         }
     }
 

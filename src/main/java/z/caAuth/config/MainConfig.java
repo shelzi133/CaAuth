@@ -41,49 +41,13 @@ public class MainConfig extends OkaeriConfig {
 
     public static class Module extends OkaeriConfig {
         public MainConfig.Auth auth = new MainConfig.Auth();
+        public FlectonePulse flectonepulse = new FlectonePulse();
         public MainConfig.Skins skins = new MainConfig.Skins();
         public MainConfig.TiAuth tiauth = new MainConfig.TiAuth();
         public MainConfig.Banking banking = new MainConfig.Banking();
         public MainConfig.Titul titul = new MainConfig.Titul();
         public MainConfig.Privates privates = new MainConfig.Privates();
         public MainConfig.Reports reports = new MainConfig.Reports();
-        public MainConfig.FlectoneModeration flectoneModeration = new MainConfig.FlectoneModeration();
-    }
-
-    public static class FlectoneModeration extends OkaeriConfig {
-        @Comment("Пересылать баны и муты FlectonePulse в Discord через бота CaAuth")
-        public boolean enabled = false;
-
-        @Comment("ID текстового канала Discord для уведомлений о банах. Пустое значение отключает уведомления")
-        public String banChannelId = "";
-
-        public BanMessage banMessage = new BanMessage();
-
-        @Comment("Выдавать Discord timeout привязанным игрокам при получении мута в Minecraft")
-        public boolean syncMutes = true;
-    }
-
-    public static class BanMessage extends OkaeriConfig {
-        public static final String DEFAULT_TITLE = "Бан в Minecraft";
-        public static final String DEFAULT_COLOR = "#ED4245";
-        static final String PREVIOUS_DESCRIPTION = "**Игрок:** {player}\n**Причина:** {reason}\n**Окончание:** {expires}";
-        static final String DEFAULT_DESCRIPTION = PREVIOUS_DESCRIPTION + "\n**Модератор:** {moderator}";
-
-        @Comment("Формат уведомления: true — Discord embed, false — обычное сообщение")
-        public boolean embed = true;
-
-        @Comment("В заголовке и описании доступны {player}, {reason}, {expires} и {moderator}")
-        public String title = DEFAULT_TITLE;
-        public String description = DEFAULT_DESCRIPTION;
-
-        @Comment("Цвет embed в формате #RRGGBB")
-        public String color = DEFAULT_COLOR;
-
-        @Comment("Значение {expires} для бессрочного бана")
-        public String permanentText = "бессрочно";
-
-        @Comment("Значение {reason}, если причина не указана")
-        public String emptyReasonText = "не указана";
     }
 
     public static class Privates extends OkaeriConfig {
@@ -115,6 +79,11 @@ public class MainConfig extends OkaeriConfig {
 
     public static class Banking extends OkaeriConfig {
         @Comment("Вкл/выкл банк: кнопка и переводы в ботах. Нужен плагин CalistoBanking")
+        public boolean enabled = false;
+    }
+
+    public static class FlectonePulse extends OkaeriConfig {
+        @Comment("Уведомления FlectonePulse в Discord и синхронизация мутов. Настройки в module/flectonepulse")
         public boolean enabled = false;
     }
 

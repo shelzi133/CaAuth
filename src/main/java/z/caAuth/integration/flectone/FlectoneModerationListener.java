@@ -9,6 +9,7 @@ import net.flectone.pulse.model.event.Event;
 import net.flectone.pulse.model.event.message.MessagePrepareEvent;
 import net.flectone.pulse.model.event.message.context.ModerationMessageContext;
 import net.flectone.pulse.model.value.Moderation;
+import net.flectone.pulse.module.command.stream.model.StreamMessageContext;
 import net.flectone.pulse.platform.registry.ListenerRegistry;
 import net.flectone.pulse.service.FPlayerService;
 import z.caAuth.bots.discord.DiscordModeration;
@@ -55,6 +56,16 @@ public final class FlectoneModerationListener implements PulseListener, AutoClos
         } else if (module == ModuleName.COMMAND_MUTE && punishment.type() == Moderation.Type.MUTE) {
             bridge.mute(player.uuid(), player.name(), punishment.reason(), punishment.time());
         }
+    }
+
+    @Pulse(ignoreCancelled = true)
+    public void onStream(MessagePrepareEvent event) {
+        DiscordModeration bridge = discord;
+        if (bridge == null || event.cancelled() || event.moduleName() != ModuleName.COMMAND_STREAM
+                || event.eventMetadata().integration() == null
+                || !(event.messageContext() instanceof StreamMessageContext context)
+                || !(context.sender() instanceof FPlayer player) || player.isUnknown()) return;
+        bridge.stream(player.name(), context.turned(), context.urls());
     }
 
     @Override

@@ -115,14 +115,77 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
             migrateBanMessageTemplate(folder);
             saveMigrationFile(marker, "5");
         }
+        if (version < 6) {
+            migrateFlectone(folder);
+            saveMigrationFile(marker, "6");
+        }
+        if (version < 7) {
+            migrateStreamSettings(folder);
+            saveMigrationFile(marker, "7");
+        }
+    }
+
+    private static void migrateStreamSettings(Path folder) throws Exception {
+        Path directory = folder.resolve("module/flectonepulse");
+        Path configFile = directory.resolve("fp-config.yml");
+        YamlConfiguration config = read(configFile);
+        if (config.contains("enabled")) {
+            Path mainFile = folder.resolve("config.yml");
+            YamlConfiguration main = read(mainFile);
+            String key = "module.flectonepulse.enabled";
+            if (!main.contains(key)) {
+                main.set(key, config.get("enabled"));
+                saveMigrationFile(mainFile, main.saveToString());
+            }
+            config.set("enabled", null);
+            saveMigrationFile(configFile, config.saveToString());
+        }
+        Path file = directory.resolve("fp-messages.yml");
+        YamlConfiguration messages = read(file);
+        boolean changed = false;
+        for (String key : List.of("stream-start", "stream-end")) {
+            if (!(messages.get(key) instanceof String text)) continue;
+            messages.set(key, null);
+            messages.set(key + ".description", text);
+            FpMessages defaults = new FpMessages();
+            var template = key.equals("stream-start") ? defaults.streamStart : defaults.streamEnd;
+            messages.set(key + ".title", text.isBlank() ? "" : template.title);
+            messages.set(key + ".color", template.color);
+            messages.set(key + ".embed", true);
+            changed = true;
+        }
+        if (changed) saveMigrationFile(file, messages.saveToString());
+    }
+
+    private static void migrateFlectone(Path folder) throws Exception {
+        Path mainFile = folder.resolve("config.yml");
+        YamlConfiguration main = read(mainFile);
+        String oldKey = "module.flectone-moderation";
+        ConfigurationSection legacy = main.getConfigurationSection(oldKey);
+        if (legacy == null) return;
+
+        Path directory = Files.createDirectories(folder.resolve("module/flectonepulse"));
+        Path configFile = directory.resolve("fp-config.yml");
+        Path messagesFile = directory.resolve("fp-messages.yml");
+        YamlConfiguration config = read(configFile);
+        YamlConfiguration messages = read(messagesFile);
+        for (var entry : flatten(plain(legacy)).entrySet()) {
+            String key = entry.getKey();
+            YamlConfiguration target = key.startsWith("ban-message.") ? messages : config;
+            if (!target.contains(key)) target.set(key, entry.getValue());
+        }
+        saveMigrationFile(configFile, config.saveToString());
+        saveMigrationFile(messagesFile, messages.saveToString());
+        main.set(oldKey, null);
+        saveMigrationFile(mainFile, main.saveToString());
     }
 
     private static void migrateBanMessageTemplate(Path folder) throws Exception {
         Path file = folder.resolve("config.yml");
         YamlConfiguration yaml = read(file);
         String key = "module.flectone-moderation.ban-message.description";
-        if (MainConfig.BanMessage.PREVIOUS_DESCRIPTION.equals(yaml.getString(key))) {
-            yaml.set(key, MainConfig.BanMessage.DEFAULT_DESCRIPTION);
+        if (FpMessages.BanMessage.PREVIOUS_DESCRIPTION.equals(yaml.getString(key))) {
+            yaml.set(key, FpMessages.BanMessage.DEFAULT_DESCRIPTION);
             saveMigrationFile(file, yaml.saveToString());
         }
     }

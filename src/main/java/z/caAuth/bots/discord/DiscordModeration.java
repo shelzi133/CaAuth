@@ -11,7 +11,8 @@ import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.java.JavaPlugin;
 import z.caAuth.account.AccountManager;
 import z.caAuth.account.BindingType;
-import z.caAuth.config.MainConfig;
+import z.caAuth.config.FpConfig;
+import z.caAuth.config.FpMessages;
 import z.caAuth.util.Colors;
 
 import java.time.Duration;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -33,15 +35,19 @@ public final class DiscordModeration {
     private static final Pattern BAN_PLACEHOLDERS = Pattern.compile("\\{(player|reason|expires|moderator)\\}");
 
     private final JavaPlugin plugin;
-    private final MainConfig config;
+    private final BooleanSupplier enabled;
+    private final Supplier<FpConfig> config;
+    private final Supplier<FpMessages> messages;
     private final AccountManager accounts;
     private final Supplier<DiscordBot> bots;
     private final Map<TimeoutTarget, CompletableFuture<Void>> timeouts = new ConcurrentHashMap<>();
 
-    public DiscordModeration(JavaPlugin plugin, MainConfig config, AccountManager accounts,
+    public DiscordModeration(JavaPlugin plugin, BooleanSupplier enabled, Supplier<FpConfig> config, Supplier<FpMessages> messages, AccountManager accounts,
                              Supplier<DiscordBot> bots) {
         this.plugin = plugin;
+        this.enabled = enabled;
         this.config = config;
+        this.messages = messages;
         this.accounts = accounts;
         this.bots = bots;
     }
@@ -60,7 +66,7 @@ public final class DiscordModeration {
                 return;
             }
 
-            var template = settings.banMessage;
+            var template = messages.get().banMessage;
             String end = expiresAt == PERMANENT ? template.permanentText : "<t:" + expiresAt / 1000 + ":F>";
             String reasonValue = reason == null || reason.isBlank()
                     ? template.emptyReasonText : MarkdownSanitizer.escape(reasonText(reason));
@@ -68,26 +74,53 @@ public final class DiscordModeration {
                     ? "неизвестен" : MarkdownSanitizer.escape(moderator);
             var values = Map.of("player", MarkdownSanitizer.escape(player), "reason", reasonValue,
                     "expires", end, "moderator", moderatorValue);
-            String title = renderBanTemplate(template.title, values);
-            String description = renderBanTemplate(template.description, values);
-            if (title.isEmpty() && description.isEmpty()) title = MainConfig.BanMessage.DEFAULT_TITLE;
+            String title = renderTemplate(BAN_PLACEHOLDERS, template.title, values);
+            String description = renderTemplate(BAN_PLACEHOLDERS, template.description, values);
+            if (title.isEmpty() && description.isEmpty()) title = FpMessages.BanMessage.DEFAULT_TITLE;
 
             var message = template.embed
-                    ? channel.sendMessageEmbeds(buildBanEmbed(title, description, template.color))
+                    ? channel.sendMessageEmbeds(buildEmbed(title, description, template.color))
                     : channel.sendMessage(limitText((title + "\n" + description).strip(), Message.MAX_CONTENT_LENGTH));
             message.setAllowedMentions(List.of()).queue(null,
                     error -> logFailure("отправить уведомление о бане", player, error));
         });
     }
 
-    private static String renderBanTemplate(String template, Map<String, String> values) {
-        return BAN_PLACEHOLDERS.matcher(template)
+    private static final Pattern STREAM_PLACEHOLDERS = Pattern.compile("\\{(player|urls)\\}");
+
+    public void stream(String player, boolean started, String urls) {
+        runOnServer(settings -> {
+            String channelId = settings.streamChannelId.strip();
+            if (channelId.isEmpty()) return;
+            var templates = messages.get();
+            FpMessages.StreamMessage template = started ? templates.streamStart : templates.streamEnd;
+            var values = Map.of("player", MarkdownSanitizer.escape(player), "urls", urls == null ? "" : urls);
+            String title = renderTemplate(STREAM_PLACEHOLDERS, template.title, values);
+            String description = renderTemplate(STREAM_PLACEHOLDERS, template.description, values);
+            if (title.isEmpty() && description.isEmpty()) return;
+            Guild guild = getGuild();
+            if (guild == null) return;
+            var channel = guild.getTextChannelById(channelId);
+            if (channel == null) {
+                plugin.getLogger().warning("Канал для уведомлений о стримах не найден: " + channelId);
+                return;
+            }
+            var message = template.embed
+                    ? channel.sendMessageEmbeds(buildEmbed(title, description, template.color))
+                    : channel.sendMessage(limitText((title + "\n" + description).strip(), Message.MAX_CONTENT_LENGTH));
+            message.setAllowedMentions(List.of())
+                    .queue(null, error -> logFailure("отправить уведомление о стриме", player, error));
+        });
+    }
+
+    private static String renderTemplate(Pattern placeholders, String template, Map<String, String> values) {
+        return placeholders.matcher(template)
                 .replaceAll(match -> Matcher.quoteReplacement(values.get(match.group(1)))).strip();
     }
 
-    private static MessageEmbed buildBanEmbed(String title, String description, String color) {
+    private static MessageEmbed buildEmbed(String title, String description, String color) {
         int rgb = Colors.hexToInt(color.strip());
-        if (rgb < 0 || rgb > 0xFFFFFF) rgb = Colors.hexToInt(MainConfig.BanMessage.DEFAULT_COLOR);
+        if (rgb < 0 || rgb > 0xFFFFFF) rgb = Colors.hexToInt(FpMessages.BanMessage.DEFAULT_COLOR);
 
         return new EmbedBuilder()
                 .setTitle(title.isEmpty() ? null : limitText(title, MessageEmbed.TITLE_MAX_LENGTH))
@@ -158,13 +191,13 @@ public final class DiscordModeration {
         return guild;
     }
 
-    private void runOnServer(Consumer<MainConfig.FlectoneModeration> action) {
+    private void runOnServer(Consumer<FpConfig> action) {
         if (!plugin.isEnabled()) return;
 
         try {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
-                var settings = config.module.flectoneModeration;
-                if (!settings.enabled) return;
+                var settings = config.get();
+                if (!enabled.getAsBoolean()) return;
                 try {
                     action.accept(settings);
                 } catch (RuntimeException error) {
