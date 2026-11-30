@@ -17,7 +17,7 @@ commands:
     usage: /<command> <игрок>
   caauth:
     description: Служебные команды CaAuth
-    usage: /<command> [reload|info <игрок>|ds ...|tg ...]
+    usage: /<command> [reload|info <игрок>|ds ...|tg ...|db ...]
     aliases: [caau]
   activityplayer:
     description: Получение роли активного игрока

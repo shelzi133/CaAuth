@@ -33,7 +33,7 @@ import z.caAuth.bots.telegram.TelegramBot;
 import java.net.InetSocketAddress;
 import java.util.UUID;
 
-@Command("caauth")
+@Command({"caauth", "caau"})
 public class CaAuthCommand {
 
     private enum Action { START, STOP, RESTART }
@@ -84,6 +84,7 @@ public class CaAuthCommand {
         sender.sendMessage(authMessagesConfig.getCaauthUsageInfo());
         sender.sendMessage(authMessagesConfig.getCaauthUsageDiscord());
         sender.sendMessage(authMessagesConfig.getCaauthUsageTelegram());
+        sender.sendMessage(authMessagesConfig.getDatabaseUsage());
     }
 
     @Subcommand("reload")
@@ -223,11 +224,6 @@ public class CaAuthCommand {
 
     private void runBotAction(CommandSender sender, BindingType platform, Action action) {
         String bot = botName(platform);
-        sender.sendMessage(switch (action) {
-            case START -> authMessagesConfig.getBotsStarting(bot);
-            case STOP -> authMessagesConfig.getBotsStopping(bot);
-            case RESTART -> authMessagesConfig.getBotsRestarting(bot);
-        });
 
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             BotManager.Result result;

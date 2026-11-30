@@ -15,6 +15,7 @@ public class AuthMessagesConfig extends OkaeriConfig {
     public Binding binding = new Binding();
     public Command command = new Command();
     public CaauthUsage caauthUsage = new CaauthUsage();
+    public DatabaseMessages database = new DatabaseMessages();
     public CaauthInfo caauthInfo = new CaauthInfo();
     public Unbinding unbinding = new Unbinding();
     public LoginConfirmation loginConfirmation = new LoginConfirmation();
@@ -63,6 +64,34 @@ public class AuthMessagesConfig extends OkaeriConfig {
         public String info = "/caauth info <игрок> - информация об игроке";
         public String discordHelp = "/caauth ds <start|stop|restart|info|online-reload> - управление Discord ботом";
         public String telegramHelp = "/caauth tg <start|stop|restart|info> - управление Telegram ботом";
+        public java.util.List<String> database = java.util.List.of(
+                "/caau db delete <ник> - удалить данные аккаунта",
+                "/caau db save [имя] - сохранить копию базы",
+                "/caau db restore [имя] - показать список копий или восстановить указанную",
+                "/caau db import - перенести локальную базу в MySQL",
+                "/caau db export - перенести базу MySQL в локальную базу");
+    }
+
+    public String[] getDatabaseUsage() {
+        return caauthUsage.database.stream().map(this::colorize).toArray(String[]::new);
+    }
+
+    public static class DatabaseMessages extends OkaeriConfig {
+        public String deleted = "Данные аккаунта удалены: {player}";
+        public String saved = "Сейв создан: {name}";
+        public String backups = "Доступные сейвы: {names}";
+        public String empty = "Нет доступных сейвов";
+        public String restored = "База восстановлена из сейва {name}";
+        public String imported = "Локальная база импортирована в MySQL";
+        public String exported = "База MySQL экспортирована в локальную базу";
+        public String invalidName = "Имя сейва должно содержать от 1 до 80 букв, цифр, дефисов или подчёркиваний";
+        public String backupMissing = "Сейв не найден";
+        public String backupExists = "Сейв с таким именем уже существует";
+        public String mysqlDisabled = "Сначала включите MySQL в конфиге и перезапустите сервер";
+        public String localMissing = "Локальная база отсутствует";
+        public String playerMissing = "Игрок не найден";
+        public String ambiguousPlayer = "Найдено несколько аккаунтов с таким ником";
+        public String error = "Ошибка операции с базой: {error}";
     }
 
     public static class CaauthInfo extends OkaeriConfig {

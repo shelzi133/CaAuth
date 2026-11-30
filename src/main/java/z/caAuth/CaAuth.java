@@ -214,7 +214,7 @@ public final class CaAuth extends JavaPlugin {
                 .build();
 
         lamp.register(
-                new z.caAuth.commands.DatabaseCommands(this, accountRepository),
+                new z.caAuth.commands.DatabaseCommands(this, accountRepository, authMessagesConfig),
                 new BindingCommand(this, accountManager, authMessagesConfig, mainConfig),
                 new UnbindCommand(this, accountManager, bindingService, authMessagesConfig),
                 new ActivityPlayerCommand(this,

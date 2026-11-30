@@ -32,6 +32,28 @@ caauth-usage:
   discord-help: /caauth ds <start|stop|restart|info|online-reload> - управление Discord
     ботом
   telegram-help: /caauth tg <start|stop|restart|info> - управление Telegram ботом
+  database:
+    - '/caau db delete <ник> - удалить данные аккаунта'
+    - '/caau db save [имя] - сохранить копию базы'
+    - '/caau db restore [имя] - показать список копий или восстановить указанную'
+    - '/caau db import - перенести локальную базу в MySQL'
+    - '/caau db export - перенести базу MySQL в локальную базу'
+database:
+  deleted: 'Данные аккаунта удалены: {player}'
+  saved: 'Сейв создан: {name}'
+  backups: 'Доступные сейвы: {names}'
+  empty: 'Нет доступных сейвов'
+  restored: 'База восстановлена из сейва {name}'
+  imported: 'Локальная база импортирована в MySQL'
+  exported: 'База MySQL экспортирована в локальную базу'
+  invalid-name: 'Имя сейва должно содержать от 1 до 80 букв, цифр, дефисов или подчёркиваний'
+  backup-missing: 'Сейв не найден'
+  backup-exists: 'Сейв с таким именем уже существует'
+  mysql-disabled: 'Сначала включите MySQL в конфиге и перезапустите сервер'
+  local-missing: 'Локальная база отсутствует'
+  player-missing: 'Игрок не найден'
+  ambiguous-player: 'Найдено несколько аккаунтов с таким ником'
+  error: 'Ошибка операции с базой: {error}'
 caauth-info:
   title: 'Информация об игроке: {player}'
   separator: '------------------------------------------'

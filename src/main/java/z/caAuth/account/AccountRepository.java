@@ -561,8 +561,21 @@ public class AccountRepository {
         return LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss_SSS"));
     }
 
-    private Path backupFile(String name) {
-        if (!name.matches("[\\p{L}0-9_-]{1,80}")) throw new IllegalArgumentException("Допустимы буквы, цифры, дефис и подчёркивание");
+    public enum DatabaseFailure {
+        INVALID_NAME, BACKUP_MISSING, MYSQL_DISABLED, LOCAL_MISSING, PLAYER_MISSING, AMBIGUOUS_PLAYER
+    }
+
+    public static class DatabaseCommandException extends SQLException {
+        public final DatabaseFailure reason;
+
+        private DatabaseCommandException(DatabaseFailure reason) {
+            super(reason.name());
+            this.reason = reason;
+        }
+    }
+
+    private Path backupFile(String name) throws DatabaseCommandException {
+        if (!name.matches("[\\p{L}0-9_-]{1,80}")) throw new DatabaseCommandException(DatabaseFailure.INVALID_NAME);
         return backupDirectory().resolve(name + ".db");
     }
 
@@ -596,15 +609,15 @@ public class AccountRepository {
 
     public synchronized void restore(String name) throws SQLException, IOException {
         Path file = backupFile(name);
-        if (!Files.isRegularFile(file)) throw new IOException("Сейв не найден");
+        if (!Files.isRegularFile(file)) throw new DatabaseCommandException(DatabaseFailure.BACKUP_MISSING);
         try (Connection source = DriverManager.getConnection("jdbc:sqlite:" + file.toUri() + "?mode=ro")) {
             copyTables(source, getConnection(), true);
         }
     }
 
     public synchronized void transfer(boolean importing) throws SQLException {
-        if (!mysql) throw new SQLException("Сначала включите MySQL в конфиге и перезапустите сервер");
-        if (importing && !dbFile.isFile()) throw new SQLException("Локальная база отсутствует");
+        if (!mysql) throw new DatabaseCommandException(DatabaseFailure.MYSQL_DISABLED);
+        if (importing && !dbFile.isFile()) throw new DatabaseCommandException(DatabaseFailure.LOCAL_MISSING);
         AccountRepository local = new AccountRepository(dbFile, logger, database, false);
         try {
             if (importing) copyTables(local.getConnection(), getConnection(), false);
@@ -659,12 +672,16 @@ public class AccountRepository {
             lookup.setString(1, name);
             String id;
             try (ResultSet rows = lookup.executeQuery()) {
-                if (!rows.next()) throw new SQLException("Игрок не найден");
+                if (!rows.next()) throw new DatabaseCommandException(DatabaseFailure.PLAYER_MISSING);
                 id = rows.getString(1);
-                if (rows.next()) throw new SQLException("Найдено несколько аккаунтов с таким ником");
+                if (rows.next()) throw new DatabaseCommandException(DatabaseFailure.AMBIGUOUS_PLAYER);
+            }
+            try (PreparedStatement account = db.prepareStatement("DELETE FROM accounts WHERE player_uuid=?")) {
+                account.setString(1, id);
+                if (account.executeUpdate() != 1) throw new DatabaseCommandException(DatabaseFailure.PLAYER_MISSING);
             }
             for (String sql : List.of("DELETE FROM skin_profiles WHERE player_uuid=?", "DELETE FROM activerole WHERE player_uuid=?",
-                    "DELETE FROM twink_invites WHERE owner_uuid=?", "DELETE FROM accounts WHERE player_uuid=?",
+                    "DELETE FROM twink_invites WHERE owner_uuid=?",
                     "UPDATE accounts SET owner_uuid=NULL, bound=0, binding_id=NULL, binding_type=NULL WHERE owner_uuid=?")) {
                 try (PreparedStatement delete = db.prepareStatement(sql)) {
                     delete.setString(1, id);
