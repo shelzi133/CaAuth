@@ -144,7 +144,9 @@ public class TelegramSkinsMenu {
     }
 
     public void requestPng(String telegramId, UUID account, int slot) {
-        long expiresAt = System.currentTimeMillis() + config.inputTimeoutSeconds * MILLIS_PER_SECOND;
+        long now = System.currentTimeMillis();
+        awaiting.values().removeIf(entry -> entry.expiresAt() < now);
+        long expiresAt = now + config.inputTimeoutSeconds * MILLIS_PER_SECOND;
         awaiting.put(telegramId, new Awaiting(account, slot, KIND_PNG, expiresAt));
         sendHtml(telegramId, botMessages.skins.bot.pngPrompt
                 .replace("{slot}", String.valueOf(slot))
@@ -165,6 +167,11 @@ public class TelegramSkinsMenu {
             sendHtml(chatId, botMessages.skins.bot.pngWaitHint);
             return;
         }
+        UUID owner = bindingService.getPlayerByBinding(BindingType.TELEGRAM, telegramId);
+        if (owner == null || skins.account(owner, input.account().toString()) == null) {
+            sendResult(chatId, botMessages.skins.bot.accountNotFound, null);
+            return;
+        }
         boolean nick = input.kind().equals(KIND_NICK);
         CompletableFuture
                 .supplyAsync(() -> nick
@@ -174,15 +181,24 @@ public class TelegramSkinsMenu {
     }
 
     public void handleDocument(String telegramId, String chatId, Document document) {
-        if (!isAwaitingInput(telegramId)) {
+        Awaiting input = awaiting.remove(telegramId);
+        if (input == null) {
             return;
         }
-        Awaiting input = awaiting.get(telegramId);
+        if (input.expiresAt() < System.currentTimeMillis()) {
+            sendResult(chatId, botMessages.skins.bot.expired, null);
+            return;
+        }
         if (!input.kind().equals(KIND_PNG)) {
+            awaiting.put(telegramId, input);
             sendHtml(chatId, botMessages.skins.bot.pngWaitHint);
             return;
         }
-        awaiting.remove(telegramId);
+        UUID owner = bindingService.getPlayerByBinding(BindingType.TELEGRAM, telegramId);
+        if (owner == null || skins.account(owner, input.account().toString()) == null) {
+            sendResult(chatId, botMessages.skins.bot.accountNotFound, null);
+            return;
+        }
         if (document.getFileSize() != null && document.getFileSize() > config.maxPngBytes) {
             sendSaveResult(chatId, SkinService.Status.TOO_LARGE, input.account(), input.slot(), KIND_PNG, null);
             return;
@@ -231,7 +247,9 @@ public class TelegramSkinsMenu {
     }
 
     private void chooseSource(String telegramId, String chatId, Integer messageId, UUID account, int slot, String kind) {
-        long expiresAt = System.currentTimeMillis() + config.inputTimeoutSeconds * MILLIS_PER_SECOND;
+        long now = System.currentTimeMillis();
+        awaiting.values().removeIf(entry -> entry.expiresAt() < now);
+        long expiresAt = now + config.inputTimeoutSeconds * MILLIS_PER_SECOND;
         awaiting.put(telegramId, new Awaiting(account, slot, kind, expiresAt));
         String prompt = switch (kind) {
             case KIND_NICK -> botMessages.skins.bot.telegramNickPrompt;
@@ -292,6 +310,7 @@ public class TelegramSkinsMenu {
     private List<List<InlineKeyboardButton>> hubRows(SkinService.Account account) {
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         List<InlineKeyboardButton> current = new ArrayList<>();
+        int perRow = Math.max(1, botMessages.skins.layout.telegramSkinsProfilesPerRow);
         for (int slot = 1; slot <= profileCount(); slot++) {
             SkinProfile profile = skins.profile(account.uuid(), slot);
             String name = profile == null ? config.labels.emptyName : sourceName(profile);
@@ -299,7 +318,7 @@ public class TelegramSkinsMenu {
                     .replace("{slot}", String.valueOf(slot))
                     .replace("{name}", shorten(name));
             current.add(callbackButton(label, targetAction(ACTION_VIEW, account.uuid(), slot)));
-            if (current.size() == botMessages.skins.layout.telegramSkinsProfilesPerRow) {
+            if (current.size() >= perRow) {
                 rows.add(current);
                 current = new ArrayList<>();
             }
@@ -320,7 +339,7 @@ public class TelegramSkinsMenu {
         }
         int slot = parseSlot(target.substring(split + 1));
         if (slot < 1 || slot > profileCount()) {
-            sendResult(chatId, botMessages.skins.bot.notFound.replace("{input}", target), account.uuid());
+            sendResult(chatId, botMessages.skins.bot.notFound.replace("{input}", TelegramTextFormatter.escapeHtml(target)), account.uuid());
             return;
         }
         action.run(account.uuid(), slot);
@@ -405,6 +424,7 @@ public class TelegramSkinsMenu {
     }
 
     private static List<List<InlineKeyboardButton>> chunk(List<InlineKeyboardButton> buttons, int perRow) {
+        perRow = Math.max(1, perRow);
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         for (int i = 0; i < buttons.size(); i += perRow) {
             rows.add(new ArrayList<>(buttons.subList(i, Math.min(i + perRow, buttons.size()))));

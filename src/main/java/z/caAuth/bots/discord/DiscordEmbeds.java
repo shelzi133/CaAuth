@@ -33,21 +33,32 @@ public class DiscordEmbeds {
         if (override == -1) {
             override = Colors.hexToInt(color);
         }
+        String description = truncate(Colors.processDiscordColors(text), MessageEmbed.DESCRIPTION_MAX_LENGTH);
         EmbedBuilder builder = new EmbedBuilder()
-                .setDescription(Colors.processDiscordColors(text))
+                .setDescription(description)
                 .setColor(new Color(override >= 0 && override <= 0xFFFFFF ? override : configuredColor(type)));
         if (title != null && !title.isBlank()) {
-            builder.setTitle(title);
+            builder.setTitle(truncate(title, MessageEmbed.TITLE_MAX_LENGTH));
         }
         return builder.build();
     }
 
     public Button button(ButtonKey key, String componentId, String label) {
-        return Button.of(configuredStyle(key), componentId, label);
+        return Button.of(configuredStyle(key), componentId, truncateLabel(label));
     }
 
     public Button button(String styleName, String componentId, String label) {
-        return Button.of(parseStyle(styleName), componentId, label);
+        return Button.of(parseStyle(styleName), componentId, truncateLabel(label));
+    }
+
+    private static String truncateLabel(String label) {
+        if (label == null || label.isEmpty()) return "?";
+        return truncate(label, Button.LABEL_MAX_LENGTH);
+    }
+
+    private static String truncate(String text, int max) {
+        if (text == null || text.length() <= max) return text;
+        return text.substring(0, Math.max(0, max - 1)) + "…";
     }
 
     private int configuredColor(EmbedType type) {

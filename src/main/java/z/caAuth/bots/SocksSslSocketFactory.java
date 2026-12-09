@@ -36,8 +36,16 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
     @Override
     public Socket createSocket(String host, int port) throws IOException {
         Socket socket = createSocket();
-        socket.connect(InetSocketAddress.createUnresolved(host, port));
-        return socket;
+        try {
+            socket.connect(InetSocketAddress.createUnresolved(host, port));
+            return socket;
+        } catch (IOException | RuntimeException e) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+            throw e;
+        }
     }
 
     @Override
@@ -48,8 +56,16 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
     @Override
     public Socket createSocket(InetAddress host, int port) throws IOException {
         Socket socket = createSocket();
-        socket.connect(new InetSocketAddress(host, port));
-        return socket;
+        try {
+            socket.connect(new InetSocketAddress(host, port));
+            return socket;
+        } catch (IOException | RuntimeException e) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+            throw e;
+        }
     }
 
     @Override
@@ -70,10 +86,19 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
     private static final class LazySocksSslSocket extends SSLSocket {
         private final SSLSocketFactory factory;
         private final Proxy proxy;
-        private Socket plain;
-        private SSLSocket ssl;
+        private final Object lock = new Object();
+        private volatile Socket plain;
+        private volatile SSLSocket ssl;
+        private volatile boolean closed;
         private int soTimeout;
+        private Boolean tcpNoDelay;
+        private Boolean keepAlive;
         private SSLParameters pending;
+        private String[] pendingProtocols;
+        private String[] pendingCipherSuites;
+        private Boolean pendingClientMode;
+        private Boolean pendingSessionCreation;
+        private final java.util.List<HandshakeCompletedListener> pendingListeners = new java.util.ArrayList<>();
 
         LazySocksSslSocket(Proxy proxy, SSLSocketFactory factory) {
             this.factory = factory;
@@ -82,14 +107,16 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
         }
 
         private Socket current() {
-            return ssl != null ? ssl : plain;
+            SSLSocket s = ssl;
+            return s != null ? s : plain;
         }
 
         private SSLSocket requireSsl() {
-            if (ssl == null) {
+            SSLSocket s = ssl;
+            if (s == null) {
                 throw new IllegalStateException("Socket is not connected");
             }
-            return ssl;
+            return s;
         }
 
         @Override
@@ -102,22 +129,86 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
             InetSocketAddress address = (InetSocketAddress) endpoint;
             String host = address.getHostString();
             InetSocketAddress target = InetSocketAddress.createUnresolved(host, address.getPort());
+            Socket activePlain;
+            synchronized (lock) {
+                if (closed) {
+                    throw new IOException("Socket is closed");
+                }
+                activePlain = plain;
+            }
             try {
-                plain.connect(target, timeout);
+                activePlain.connect(target, timeout);
             } catch (IOException e) {
                 if (address.isUnresolved()) {
                     throw e;
                 }
-                plain.close();
-                plain = new Socket(proxy);
-                plain.connect(address, timeout);
+                try {
+                    activePlain.close();
+                } catch (IOException ignored) {
+                }
+                Socket retry = new Socket(proxy);
+                applyPlainOptions(retry);
+                synchronized (lock) {
+                    if (closed) {
+                        retry.close();
+                        throw new IOException("Socket is closed");
+                    }
+                    plain = retry;
+                    activePlain = retry;
+                }
+                activePlain.connect(address, timeout);
             }
-            ssl = (SSLSocket) factory.createSocket(plain, host, address.getPort(), true);
-            ssl.setSoTimeout(soTimeout);
-            if (pending != null && pending.getServerNames() != null) {
-                SSLParameters params = ssl.getSSLParameters();
-                params.setServerNames(pending.getServerNames());
-                ssl.setSSLParameters(params);
+
+            SSLSocket created;
+            try {
+                created = (SSLSocket) factory.createSocket(activePlain, host, address.getPort(), true);
+                created.setSoTimeout(soTimeout);
+                if (tcpNoDelay != null) created.setTcpNoDelay(tcpNoDelay);
+                if (keepAlive != null) created.setKeepAlive(keepAlive);
+                if (pendingClientMode != null) created.setUseClientMode(pendingClientMode);
+                if (pendingSessionCreation != null) created.setEnableSessionCreation(pendingSessionCreation);
+                if (pendingCipherSuites != null) created.setEnabledCipherSuites(pendingCipherSuites);
+                if (pendingProtocols != null) created.setEnabledProtocols(pendingProtocols);
+                if (pending != null) {
+                    SSLParameters merged = created.getSSLParameters();
+                    if (pending.getServerNames() != null) merged.setServerNames(pending.getServerNames());
+                    if (pending.getEndpointIdentificationAlgorithm() != null) {
+                        merged.setEndpointIdentificationAlgorithm(pending.getEndpointIdentificationAlgorithm());
+                    }
+                    if (pending.getApplicationProtocols() != null && pending.getApplicationProtocols().length > 0) {
+                        merged.setApplicationProtocols(pending.getApplicationProtocols());
+                    }
+                    if (pending.getProtocols() != null) merged.setProtocols(pending.getProtocols());
+                    if (pending.getCipherSuites() != null) merged.setCipherSuites(pending.getCipherSuites());
+                    created.setSSLParameters(merged);
+                }
+                for (HandshakeCompletedListener listener : pendingListeners) {
+                    created.addHandshakeCompletedListener(listener);
+                }
+                pendingListeners.clear();
+            } catch (IOException | RuntimeException e) {
+                try {
+                    activePlain.close();
+                } catch (IOException ignored) {
+                }
+                throw e;
+            }
+
+            synchronized (lock) {
+                if (closed) {
+                    created.close();
+                    throw new IOException("Socket is closed");
+                }
+                ssl = created;
+            }
+        }
+
+        private void applyPlainOptions(Socket socket) {
+            try {
+                if (soTimeout > 0) socket.setSoTimeout(soTimeout);
+                if (tcpNoDelay != null) socket.setTcpNoDelay(tcpNoDelay);
+                if (keepAlive != null) socket.setKeepAlive(keepAlive);
+            } catch (java.net.SocketException ignored) {
             }
         }
 
@@ -154,6 +245,7 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
 
         @Override
         public void setTcpNoDelay(boolean on) throws java.net.SocketException {
+            tcpNoDelay = on;
             current().setTcpNoDelay(on);
         }
 
@@ -164,6 +256,7 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
 
         @Override
         public void setKeepAlive(boolean on) throws java.net.SocketException {
+            keepAlive = on;
             current().setKeepAlive(on);
         }
 
@@ -179,7 +272,7 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
 
         @Override
         public boolean isClosed() {
-            return current().isClosed();
+            return closed || current().isClosed();
         }
 
         @Override
@@ -198,11 +291,32 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
         }
 
         @Override
-        public synchronized void close() throws IOException {
-            if (ssl != null) {
-                ssl.close();
+        public void close() throws IOException {
+            SSLSocket s;
+            Socket p;
+            synchronized (lock) {
+                closed = true;
+                s = ssl;
+                p = plain;
             }
-            plain.close();
+            IOException first = null;
+            if (s != null) {
+                try {
+                    s.close();
+                } catch (IOException e) {
+                    first = e;
+                }
+            }
+            if (p != null) {
+                try {
+                    p.close();
+                } catch (IOException e) {
+                    if (first == null) first = e;
+                }
+            }
+            if (first != null) {
+                throw first;
+            }
         }
 
         @Override
@@ -222,16 +336,18 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
 
         @Override
         public SSLParameters getSSLParameters() {
-            if (ssl != null) {
-                return ssl.getSSLParameters();
+            SSLSocket s = ssl;
+            if (s != null) {
+                return s.getSSLParameters();
             }
-            return new SSLParameters(factory.getDefaultCipherSuites());
+            return pending != null ? pending : new SSLParameters(factory.getDefaultCipherSuites());
         }
 
         @Override
         public void setSSLParameters(SSLParameters params) {
-            if (ssl != null) {
-                ssl.setSSLParameters(params);
+            SSLSocket s = ssl;
+            if (s != null) {
+                s.setSSLParameters(params);
             } else {
                 pending = params;
             }
@@ -239,47 +355,82 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
 
         @Override
         public String[] getEnabledCipherSuites() {
-            return ssl != null ? ssl.getEnabledCipherSuites() : factory.getDefaultCipherSuites();
+            SSLSocket s = ssl;
+            if (s != null) return s.getEnabledCipherSuites();
+            return pendingCipherSuites != null ? pendingCipherSuites.clone() : factory.getDefaultCipherSuites();
         }
 
         @Override
         public void setEnabledCipherSuites(String[] suites) {
-            requireSsl().setEnabledCipherSuites(suites);
+            SSLSocket s = ssl;
+            if (s != null) {
+                s.setEnabledCipherSuites(suites);
+            } else {
+                pendingCipherSuites = suites == null ? null : suites.clone();
+            }
         }
 
         @Override
         public String[] getSupportedProtocols() {
-            return requireSsl().getSupportedProtocols();
+            SSLSocket s = ssl;
+            return s != null ? s.getSupportedProtocols() : new String[]{"TLSv1.3", "TLSv1.2"};
         }
 
         @Override
         public String[] getEnabledProtocols() {
-            return requireSsl().getEnabledProtocols();
+            SSLSocket s = ssl;
+            if (s != null) return s.getEnabledProtocols();
+            return pendingProtocols != null ? pendingProtocols.clone() : new String[]{"TLSv1.3", "TLSv1.2"};
         }
 
         @Override
         public void setEnabledProtocols(String[] protocols) {
-            requireSsl().setEnabledProtocols(protocols);
+            SSLSocket s = ssl;
+            if (s != null) {
+                s.setEnabledProtocols(protocols);
+            } else {
+                pendingProtocols = protocols == null ? null : protocols.clone();
+            }
         }
 
         @Override
         public void addHandshakeCompletedListener(HandshakeCompletedListener listener) {
-            requireSsl().addHandshakeCompletedListener(listener);
+            SSLSocket s = ssl;
+            if (s != null) {
+                s.addHandshakeCompletedListener(listener);
+            } else if (listener != null) {
+                synchronized (lock) {
+                    pendingListeners.add(listener);
+                }
+            }
         }
 
         @Override
         public void removeHandshakeCompletedListener(HandshakeCompletedListener listener) {
-            requireSsl().removeHandshakeCompletedListener(listener);
+            SSLSocket s = ssl;
+            if (s != null) {
+                s.removeHandshakeCompletedListener(listener);
+            } else {
+                synchronized (lock) {
+                    pendingListeners.remove(listener);
+                }
+            }
         }
 
         @Override
         public void setUseClientMode(boolean mode) {
-            requireSsl().setUseClientMode(mode);
+            SSLSocket s = ssl;
+            if (s != null) {
+                s.setUseClientMode(mode);
+            } else {
+                pendingClientMode = mode;
+            }
         }
 
         @Override
         public boolean getUseClientMode() {
-            return true;
+            SSLSocket s = ssl;
+            return s != null ? s.getUseClientMode() : (pendingClientMode == null || pendingClientMode);
         }
 
         @Override
@@ -302,12 +453,18 @@ public final class SocksSslSocketFactory extends SSLSocketFactory {
 
         @Override
         public void setEnableSessionCreation(boolean flag) {
-            requireSsl().setEnableSessionCreation(flag);
+            SSLSocket s = ssl;
+            if (s != null) {
+                s.setEnableSessionCreation(flag);
+            } else {
+                pendingSessionCreation = flag;
+            }
         }
 
         @Override
         public boolean getEnableSessionCreation() {
-            return requireSsl().getEnableSessionCreation();
+            SSLSocket s = ssl;
+            return s != null ? s.getEnableSessionCreation() : (pendingSessionCreation == null || pendingSessionCreation);
         }
     }
 }

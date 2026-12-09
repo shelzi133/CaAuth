@@ -37,6 +37,9 @@ public class CodeAttemptLimiter {
 
         attempts.values().removeIf(entry -> entry.lockedUntilMillis <= now && now - entry.windowStartMillis > windowMillis);
         attempts.compute(key, (k, entry) -> {
+            if (entry != null && entry.lockedUntilMillis > now) {
+                return entry;
+            }
             if (entry == null || now - entry.windowStartMillis > windowMillis) {
                 entry = new Attempts(0, now, 0);
             }

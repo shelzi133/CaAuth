@@ -20,11 +20,27 @@ final class SkinsRestorerHook {
     }
 
     static SkinData fromPng(byte[] png) throws Exception {
+        return fromPng(UUID.randomUUID(), 0, png);
+    }
+
+    static SkinData fromPng(UUID owner, int slot, byte[] png) throws Exception {
         MineSkinResponse response = SkinsRestorerProvider.get().getMineSkinAPI().genSkin(png, SkinVariant.CLASSIC);
         SkinProperty property = response.getProperty();
-        String customId = UUID.randomUUID().toString();
+        String customId = slot > 0
+                ? "caauth_" + owner.toString().replace("-", "") + "_" + slot
+                : UUID.randomUUID().toString();
         SkinsRestorerProvider.get().getSkinStorage().setCustomSkinData(customId, property);
         return data(SkinIdentifier.ofCustom(customId), property);
+    }
+
+    static void removeCustomSkin(String skinId) {
+        if (skinId == null || skinId.isBlank()) {
+            return;
+        }
+        try {
+            SkinsRestorerProvider.get().getSkinStorage().removeSkinData(SkinIdentifier.ofCustom(skinId));
+        } catch (Throwable ignored) {
+        }
     }
 
     static SkinData fromInput(String input) throws Exception {

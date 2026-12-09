@@ -1,6 +1,6 @@
 package z.caAuth.bots.telegram;
 
-import org.bukkit.plugin.java.JavaPlugin;
+import z.caAuth.CaAuth;
 import org.telegram.telegrambots.bots.DefaultBotOptions;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
@@ -50,7 +50,7 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     private static final String LOGIN_CONFIRM_PREFIX = "login_confirm_";
     private static final String LOGIN_DENY_PREFIX = "login_deny_";
 
-    private final JavaPlugin plugin;
+    private final CaAuth plugin;
     private final LoginConfirmationManager confirmationManager;
     private final TelegramMessageHandler messageHandler;
     private final TelegramMenu menu;
@@ -61,12 +61,23 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     private final ConcurrentHashMap<String, PrivateInput> privateInputs = new ConcurrentHashMap<>();
     private final TelegramBotMessages messages;
     private final String token;
+    private final z.caAuth.config.AuthConfig.Proxy activeProxy;
 
-    private boolean isRunning = false;
+    private volatile boolean isRunning = false;
 
-    public TelegramBot(JavaPlugin plugin, BindingService bindingService, PasswordService passwordService,
+    public TelegramBot(CaAuth plugin, BindingService bindingService, PasswordService passwordService,
                        TwinkService twinkService, TelegramBotMessages messagesConfig, LoginConfirmationManager confirmationManager,
                        String token, DefaultBotOptions options, SkinService skinService, SkinsConfig skinsConfig,
+                       SkinsBotMessages skinsBot, BankService bankService, TitulService titulService,
+                       PrivateBotMenu privateMenu) {
+        this(plugin, bindingService, passwordService, twinkService, messagesConfig, confirmationManager,
+                token, options, null, skinService, skinsConfig, skinsBot, bankService, titulService, privateMenu);
+    }
+
+    public TelegramBot(CaAuth plugin, BindingService bindingService, PasswordService passwordService,
+                       TwinkService twinkService, TelegramBotMessages messagesConfig, LoginConfirmationManager confirmationManager,
+                       String token, DefaultBotOptions options, z.caAuth.config.AuthConfig.Proxy activeProxy,
+                       SkinService skinService, SkinsConfig skinsConfig,
                        SkinsBotMessages skinsBot, BankService bankService, TitulService titulService,
                        PrivateBotMenu privateMenu) {
         super(options);
@@ -75,6 +86,7 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         this.plugin = plugin;
         this.confirmationManager = confirmationManager;
         this.token = token;
+        this.activeProxy = activeProxy;
         this.messages = messagesConfig;
         this.skins = new TelegramSkinsMenu(bindingService, skinService, skinsConfig, skinsBot, this);
         this.titulMenu = new TelegramTitulMenu(titulService, skinsBot, messagesConfig, this);
@@ -94,6 +106,9 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
 
     @Override
     public void onUpdateReceived(Update update) {
+        if (!isRunning) {
+            return;
+        }
         if (update.hasCallbackQuery()) {
             handleCallbackQuery(update.getCallbackQuery());
             return;
@@ -105,6 +120,11 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
             }
             String text = message.hasText() ? message.getText().trim() : message.getCaption() == null ? "" : message.getCaption().trim();
             String telegramId = String.valueOf(message.getFrom().getId());
+            String ban = plugin.botBan(type(), telegramId);
+            if (ban != null) {
+                sendBanNotice(telegramId, ban);
+                return;
+            }
             titulService.admins().learn(BindingType.TELEGRAM, telegramId, message.getFrom().getUserName());
             String chatId = String.valueOf(message.getChatId());
 
@@ -139,19 +159,12 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
             messageHandler.handleMessage(text, telegramId, chatId);
             return;
         }
-        if (update.hasMessage() && update.getMessage().hasDocument()) {
-            Message message = update.getMessage();
-            if (message.getChat().isGroupChat() || message.getChat().isSuperGroupChat()) {
-                return;
-            }
-            String telegramId = String.valueOf(message.getFrom().getId());
-            if (skins.isAwaitingInput(telegramId)) {
-                skins.handleDocument(telegramId, String.valueOf(message.getChatId()), message.getDocument());
-            }
-        }
     }
 
     private void handleCallbackQuery(CallbackQuery callbackQuery) {
+        if (!isRunning) {
+            return;
+        }
         String data = callbackQuery.getData();
         if (data == null || callbackQuery.getMessage() == null) {
             return;
@@ -159,6 +172,12 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         Integer messageId = callbackQuery.getMessage().getMessageId();
         String chatId = String.valueOf(callbackQuery.getMessage().getChatId());
         String fromId = String.valueOf(callbackQuery.getFrom().getId());
+        String ban = plugin.botBan(type(), fromId);
+        if (ban != null) {
+            answerCallbackQuery(callbackQuery.getId(), null);
+            sendBanNotice(fromId, ban);
+            return;
+        }
         titulService.admins().learn(BindingType.TELEGRAM, fromId, callbackQuery.getFrom().getUserName());
 
         if (privateMenu != null && PrivateBotMenu.handles(data)) {
@@ -203,12 +222,14 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         }
         if (skins.isSkinsCallback(data)) {
             answerCallbackQuery(callbackQuery.getId(), null);
-            skins.handleCallback(data, String.valueOf(callbackQuery.getFrom().getId()), chatId, messageId);
+            menu.cancelNickInput(fromId);
+            skins.handleCallback(data, fromId, chatId, messageId);
             return;
         }
         if (menu.isMenuCallback(data)) {
             answerCallbackQuery(callbackQuery.getId(), null);
-            menu.handleCallback(data, String.valueOf(callbackQuery.getFrom().getId()), chatId, messageId);
+            skins.cancelInput(fromId);
+            menu.handleCallback(data, fromId, chatId, messageId);
             return;
         }
         answerCallbackQuery(callbackQuery.getId(), messages.getUnknownAction());
@@ -290,7 +311,7 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         EditMessageText editMessage = new EditMessageText();
         editMessage.setChatId(chatId);
         editMessage.setMessageId(messageId);
-        editMessage.setText(text);
+        editMessage.setText(TelegramTextFormatter.truncateHtml(TelegramTextFormatter.convertMarkdownToHtml(text), 4096));
         editMessage.setParseMode("HTML");
         try {
             execute(editMessage);
@@ -388,7 +409,7 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         EditMessageText edit = new EditMessageText();
         edit.setChatId(chatId);
         edit.setMessageId(messageId);
-        edit.setText(text);
+        edit.setText(useHtml ? TelegramTextFormatter.truncateHtml(text, 4096) : truncatePlain(text, 4096));
         if (useHtml) {
             edit.setParseMode("HTML");
         }
@@ -404,7 +425,9 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         if (!isRunning() || telegramId == null || telegramId.isBlank()) {
             return false;
         }
-        skins.requestPng(telegramId.trim(), account, slot);
+        String id = telegramId.trim();
+        menu.cancelNickInput(id);
+        skins.requestPng(id, account, slot);
         return true;
     }
 
@@ -413,7 +436,7 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         SendPhoto photo = new SendPhoto();
         photo.setChatId(chatId);
         photo.setPhoto(new InputFile(photoUrl));
-        photo.setCaption(caption);
+        photo.setCaption(TelegramTextFormatter.truncateHtml(caption, 1024));
         photo.setParseMode("HTML");
         photo.setReplyMarkup(keyboard);
         try {
@@ -428,7 +451,7 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         SendPhoto message = new SendPhoto();
         message.setChatId(chatId);
         message.setPhoto(new InputFile(new ByteArrayInputStream(photo), fileName));
-        message.setCaption(caption);
+        message.setCaption(TelegramTextFormatter.truncateHtml(caption, 1024));
         message.setParseMode("HTML");
         message.setReplyMarkup(keyboard);
         try {
@@ -447,6 +470,11 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     }
 
     @Override
+    public void sendBanNotice(String telegramId, String text) {
+        sendMessage(telegramId, text, false);
+    }
+
+    @Override
     public void sendTitulRequest(String telegramId, TitulRequest request) {
         if (!isRunning() || telegramId == null || telegramId.isBlank()) {
             return;
@@ -458,11 +486,32 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     public byte[] fetchFile(String fileId) throws Exception {
         GetFile getFile = new GetFile();
         getFile.setFileId(fileId);
-        File file = downloadFile(execute(getFile));
+        org.telegram.telegrambots.meta.api.objects.File meta = execute(getFile);
+        String filePath = meta != null ? meta.getFilePath() : null;
+        if (filePath == null || filePath.isBlank()) {
+            throw new java.io.IOException("Telegram returned empty filePath for " + fileId);
+        }
+        java.net.URL url = java.net.URI.create("https://api.telegram.org/file/bot" + token + "/" + filePath).toURL();
+        java.net.HttpURLConnection conn = activeProxy != null
+                ? (java.net.HttpURLConnection) url.openConnection(z.caAuth.bots.BotProxy.toJavaProxy(activeProxy))
+                : (java.net.HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(15_000);
+        conn.setReadTimeout(30_000);
         try {
-            return Files.readAllBytes(file.toPath());
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                throw new java.io.IOException("HTTP " + code + " downloading Telegram file");
+            }
+            int maxBytes = 5 * 1024 * 1024;
+            try (var in = conn.getInputStream()) {
+                byte[] data = in.readNBytes(maxBytes + 1);
+                if (data.length > maxBytes) {
+                    throw new java.io.IOException("Telegram file exceeds max size: " + maxBytes);
+                }
+                return data;
+            }
         } finally {
-            Files.deleteIfExists(file.toPath());
+            conn.disconnect();
         }
     }
 
@@ -482,7 +531,7 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
     public void sendMessage(String chatId, String text, boolean useHtml, InlineKeyboardMarkup keyboard) {
         SendMessage message = new SendMessage();
         message.setChatId(chatId);
-        message.setText(text);
+        message.setText(useHtml ? TelegramTextFormatter.truncateHtml(text, 4096) : truncatePlain(text, 4096));
 
         if (useHtml) {
             message.setParseMode("HTML");
@@ -496,6 +545,11 @@ public class TelegramBot extends TelegramLongPollingBot implements TelegramSende
         } catch (TelegramApiException e) {
             plugin.getLogger().warning("Ошибка при отправке сообщения в Telegram: " + e.getMessage());
         }
+    }
+
+    private static String truncatePlain(String text, int max) {
+        if (text == null) return "";
+        return text.length() <= max ? text : text.substring(0, max - 1) + "…";
     }
 
     @Override

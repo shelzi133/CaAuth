@@ -67,7 +67,7 @@ public final class DiscordModeration {
             }
 
             var template = messages.get().banMessage;
-            String end = expiresAt == PERMANENT ? template.permanentText : "<t:" + expiresAt / 1000 + ":F>";
+            String end = expiresAt <= 0 ? template.permanentText : "<t:" + expiresAt / 1000 + ":F>";
             String reasonValue = reason == null || reason.isBlank()
                     ? template.emptyReasonText : MarkdownSanitizer.escape(reasonText(reason));
             String moderatorValue = moderator == null || moderator.isBlank()

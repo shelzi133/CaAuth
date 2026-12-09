@@ -3,6 +3,9 @@ version: '${version}'
 main: z.caAuth.CaAuth
 libraries:
   - com.mysql:mysql-connector-j:8.4.0
+  - org.xerial:sqlite-jdbc:3.44.1.0
+  - net.dv8tion:JDA:5.3.2
+  - org.telegram:telegrambots:6.9.7.1
 softdepend: [LuckPerms, Plan, PlaceholderAPI, SuperVanish, PremiumVanish, SkinsRestorer, CalistoBanking, CaTitul, FlectonePulse, CaPrivateChunk]
 api-version: '26.3'
 description: Привязка аккаунта к Discord/Telegram + переподтверждение входа

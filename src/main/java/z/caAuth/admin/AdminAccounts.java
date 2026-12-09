@@ -58,7 +58,13 @@ public class AdminAccounts {
         }
         String key = key(type, tag);
         synchronized (learned) {
-            if (id.equals(learned.getProperty(key))) {
+            String existing = learned.getProperty(key);
+            if (existing != null && !existing.isBlank()) {
+                if (!existing.equals(id)) {
+                    plugin.getLogger().warning("Попытка перезаписи админского ID для тега '" + tag + "' (" + type.getId()
+                            + "): текущий ID " + existing + ", отклонено изменение на " + id
+                            + ". Рекомендуется указывать числовые ID админов в config.yml.");
+                }
                 return;
             }
             learned.setProperty(key, id);

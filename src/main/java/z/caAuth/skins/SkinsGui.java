@@ -165,13 +165,12 @@ public class SkinsGui implements Listener {
         if (input == null) {
             return;
         }
+        if (System.currentTimeMillis() > input.expiresAt()) {
+            return;
+        }
         event.setCancelled(true);
         String text = PlainTextComponentSerializer.plainText().serialize(event.message()).trim();
 
-        if (System.currentTimeMillis() > input.expiresAt()) {
-            runSync(() -> error(player, config.messages.timeout));
-            return;
-        }
         if (text.equalsIgnoreCase(config.cancelWord)) {
             runSync(() -> warning(player, config.messages.cancelled));
             return;
@@ -183,11 +182,10 @@ public class SkinsGui implements Listener {
                     : skins.setFromUrl(owner, input.slot(), text);
             runSync(() -> {
                 if (player.isOnline()) {
-                    String message = resultMessage(result, input, text);
                     if (result.status() == SkinService.Status.OK) {
-                        success(player, message);
+                        success(player, resultMessage(result, input, text));
                     } else {
-                        error(player, message);
+                        player.sendMessage(authMessages.getErrorPrefix() + colorizeResultMessage(result, input, text));
                     }
                 }
             });
@@ -281,6 +279,19 @@ public class SkinsGui implements Listener {
         };
     }
 
+    private String colorizeResultMessage(SkinService.Result result, PendingInput input, String text) {
+        if (result.status() == SkinService.Status.NOT_FOUND) {
+            return colorizeWithLiteral(config.messages.notFound, "{input}", text);
+        }
+        return Colors.colorize(resultMessage(result, input, text));
+    }
+
+    private static String colorizeWithLiteral(String template, String placeholder, String literal) {
+        String sentinel = "\u0000CAAUTH_LIT\u0000";
+        String safeLiteral = literal == null ? "" : literal.replace("§", "");
+        return Colors.colorize(template.replace(placeholder, sentinel)).replace(sentinel, safeLiteral);
+    }
+
     private ItemStack profileItem(int slot, SkinProfile profile) {
         String emptyMaterial = config.gui.emptyProfile.material;
         boolean customHead = emptyMaterial.startsWith(BASE_HEAD_PREFIX);
@@ -298,9 +309,16 @@ public class SkinsGui implements Listener {
         }
         meta.displayName(component(config.gui.profileName.replace("{slot}", String.valueOf(slot))));
         List<String> lore = profile == null ? config.gui.profileEmptyLore : config.gui.profileFilledLore;
-        meta.lore(lore.stream().map(line -> component(profile == null ? line
-                : line.replace("{input}", profile.input()).replace("{source}", sourceLabel(profile.source()))))
-                .toList());
+        meta.lore(lore.stream().map(line -> {
+            if (profile == null) {
+                return component(line);
+            }
+            String colored = colorizeWithLiteral(line.replace("{source}", sourceLabel(profile.source())),
+                    "{input}", profile.input());
+            return LegacyComponentSerializer.legacySection()
+                    .deserialize(colored)
+                    .decoration(TextDecoration.ITALIC, false);
+        }).toList());
         item.setItemMeta(meta);
         return item;
     }

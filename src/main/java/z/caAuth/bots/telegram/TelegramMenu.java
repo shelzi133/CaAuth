@@ -164,6 +164,7 @@ public class TelegramMenu {
     }
 
     private List<List<InlineKeyboardButton>> menuRows(List<String> keys, int perRow) {
+        perRow = Math.max(1, perRow);
         List<InlineKeyboardButton> buttons = new ArrayList<>();
         for (String key : keys) {
             InlineKeyboardButton button = menuButton(key);
@@ -255,15 +256,17 @@ public class TelegramMenu {
                 return;
             }
             awaitingTransfer.remove(telegramId);
+            String token = bankService.issueTransferToken(playerUuid, quote);
             sendKeyboard(chatId, bankText(skinsBot.bank.confirmText, quote),
-                    row(button(skinsBot.bank.confirmYesButton,
-                                    ACTION_BANK_YES + quote.cardId() + "_" + quote.amount()),
+                    row(button(skinsBot.bank.confirmYesButton, ACTION_BANK_YES + token),
                             button(skinsBot.bank.confirmNoButton, ACTION_BANK_NO)));
         });
     }
 
     private void retryTransfer(String telegramId, String chatId, String message) {
-        awaitingTransfer.put(telegramId, System.currentTimeMillis() + NICK_INPUT_MILLIS);
+        long now = System.currentTimeMillis();
+        awaitingTransfer.values().removeIf(until -> until < now);
+        awaitingTransfer.put(telegramId, now + NICK_INPUT_MILLIS);
         sendKeyboard(chatId, message, row(button(messagesConfig.getMenuBackButton(), ACTION_BANK)));
     }
 
@@ -291,23 +294,24 @@ public class TelegramMenu {
         if (boundPlayer(telegramId, chatId) == null) {
             return;
         }
-        awaitingTransfer.put(telegramId, System.currentTimeMillis() + NICK_INPUT_MILLIS);
+        long now = System.currentTimeMillis();
+        awaitingTransfer.values().removeIf(until -> until < now);
+        awaitingTransfer.put(telegramId, now + NICK_INPUT_MILLIS);
         editKeyboard(chatId, messageId, skinsBot.bank.transferPrompt,
                 row(button(messagesConfig.getMenuBackButton(), ACTION_BANK)));
     }
 
-    private void confirmBankTransfer(String telegramId, String chatId, String payload) {
+    private void confirmBankTransfer(String telegramId, String chatId, String token) {
         UUID playerUuid = boundPlayer(telegramId, chatId);
         if (playerUuid == null) {
             return;
         }
-        int split = payload.lastIndexOf('_');
-        int amount = split > 0 ? BankService.parseAmount(payload.substring(split + 1)) : -1;
-        if (amount < 0) {
-            sendResult(chatId, skinsBot.bank.invalidAmount);
+        BankService.PendingTransfer pending = bankService.consumeTransferToken(playerUuid, token);
+        if (pending == null) {
+            sendResult(chatId, skinsBot.bank.transferError);
             return;
         }
-        bankService.transfer(playerUuid, payload.substring(0, split), amount, "telegram").thenAccept(quote -> {
+        bankService.transfer(playerUuid, pending, "telegram").thenAccept(quote -> {
             if (quote.status() == BankService.Status.OK) {
                 sendResult(chatId, bankText(skinsBot.bank.success, quote));
             } else {
@@ -376,7 +380,9 @@ public class TelegramMenu {
     }
 
     private void retryNick(String telegramId, String chatId, String message) {
-        awaitingNick.put(telegramId, System.currentTimeMillis() + NICK_INPUT_MILLIS);
+        long now = System.currentTimeMillis();
+        awaitingNick.values().removeIf(until -> until < now);
+        awaitingNick.put(telegramId, now + NICK_INPUT_MILLIS);
         sendKeyboard(chatId, message, row(button(messagesConfig.getMenuBackButton(), ACTION_TWINK)));
     }
 
@@ -415,7 +421,9 @@ public class TelegramMenu {
                     row(button(messagesConfig.getMenuBackButton(), ACTION_TWINK)));
             return;
         }
-        awaitingNick.put(telegramId, System.currentTimeMillis() + NICK_INPUT_MILLIS);
+        long now = System.currentTimeMillis();
+        awaitingNick.values().removeIf(until -> until < now);
+        awaitingNick.put(telegramId, now + NICK_INPUT_MILLIS);
         editKeyboard(chatId, messageId, messagesConfig.getTwinkPrompt(slots.free(), slots.max(), twinkList(slots)),
                 row(button(messagesConfig.getMenuBackButton(), ACTION_TWINK)));
     }

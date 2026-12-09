@@ -1,6 +1,6 @@
 package z.caAuth.reports;
 
-import org.bukkit.plugin.java.JavaPlugin;
+import z.caAuth.CaAuth;
 import z.caAuth.bots.discord.DiscordModeration;
 import java.util.*;
 
@@ -10,10 +10,10 @@ public final class FlectoneReportsHook {
         APPLIED, PLUGIN_UNAVAILABLE, API_NOT_READY, UNKNOWN_PLAYER, MODULE_DISABLED, GROUP_WEIGHT, DUPLICATE, TIME_LIMIT, SAVE_REJECTED
     }
 
-    private final JavaPlugin plugin;
+    private final CaAuth plugin;
     private final DiscordModeration discordModeration;
 
-    public FlectoneReportsHook(JavaPlugin plugin, DiscordModeration discordModeration) {
+    public FlectoneReportsHook(CaAuth plugin, DiscordModeration discordModeration) {
         this.plugin = plugin;
         this.discordModeration = discordModeration;
     }
@@ -59,34 +59,35 @@ public final class FlectoneReportsHook {
             return Result.TIME_LIMIT;
         }
 
-        List<?> before = (List<?>) call(moderation, "getAll", target, type, null, 100, 0);
-        Set<Integer> ids = new HashSet<>();
-        for (Object row : before) {
-            ids.add((int) call(row, "id"));
-        }
         long expiry = Math.addExact(System.currentTimeMillis(), millis);
         Object saved = call(moderation, action, target, expiry, reason, call(console, "id"));
         if (saved == null) {
             return Result.SAVE_REJECTED;
         }
         int id = (int) call(saved, "id");
-        List<?> after = (List<?>) call(moderation, "getAll", target, type, null, 100, 0);
         boolean verified = false;
-        for (Object row : after) {
-            if ((int) call(row, "id") == id && !ids.contains(id)
-                    && reason.equals(call(row, "reason")) && (long) call(row, "time") == expiry
-                    && (boolean) call(row, "valid")) {
-                verified = true;
+        try {
+            Object validOpt = call(moderation, "getValid", type, id);
+            if (validOpt instanceof Optional<?> opt && opt.isPresent()) {
+                Object row = opt.get();
+                verified = (int) call(row, "id") == id && (boolean) call(row, "valid");
             }
+        } catch (Exception ignored) {
+        }
+        if (!verified) {
+            verified = id > 0 && Boolean.TRUE.equals(call(saved, "valid"));
         }
         if (!verified) {
             throw new IllegalStateException("Moderation write could not be verified");
         }
-        
+
+        syncProxyCache(api, loader, config, target, action, saved);
+
         switch (action) {
             case "ban" -> {
                 discordModeration.ban((String) call(target, "name"), report.reason(), expiry, moderatorName);
                 call(module, "kick", saved);
+                plugin.reportedBan((UUID) call(target, "uuid"), id, moderatorName);
             }
             case "mute" -> {
                 discordModeration.mute((UUID) call(target, "uuid"), (String) call(target, "name"), report.reason(), expiry);
@@ -96,6 +97,43 @@ public final class FlectoneReportsHook {
             default -> throw new IllegalArgumentException("Unknown punishment");
         }
         return Result.APPLIED;
+    }
+
+    private void syncProxyCache(Object api, ClassLoader loader, Object moduleConfig, Object target, String action, Object saved) {
+        try {
+            if (Boolean.TRUE.equals(call(moduleConfig, "filterByServer"))) {
+                return;
+            }
+            String enumName = switch (action) {
+                case "ban" -> "UPDATE_CACHE_BAN";
+                case "mute" -> "UPDATE_CACHE_MUTE";
+                case "warn" -> "UPDATE_CACHE_WARN";
+                default -> null;
+            };
+            if (enumName == null) {
+                return;
+            }
+            Class<?> moduleNameClass = Class.forName("net.flectone.pulse.constant.ModuleName", true, loader);
+            Object moduleName = Arrays.stream(moduleNameClass.getEnumConstants())
+                    .filter(v -> v.toString().equals(enumName))
+                    .findFirst().orElse(null);
+            if (moduleName == null) {
+                return;
+            }
+            Object proxySender = get(api, loader, "platform.sender.ProxySender");
+            String json = new com.google.gson.Gson().toJson(saved);
+            Class<?> fPlayerClass = Class.forName("net.flectone.pulse.model.entity.FPlayer", true, loader);
+            Class<?> consumerClass = Class.forName("net.flectone.pulse.util.function.ThrowableConsumer", true, loader);
+            Object writer = java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[]{consumerClass}, (p, m, args) -> {
+                if (args != null && args.length == 1 && args[0] instanceof java.io.DataOutput out) {
+                    out.writeUTF(json);
+                }
+                return null;
+            });
+            proxySender.getClass().getMethod("send", fPlayerClass, moduleNameClass, consumerClass)
+                    .invoke(proxySender, target, moduleName, writer);
+        } catch (Throwable ignored) {
+        }
     }
 
     private Object get(Object api, ClassLoader loader, String name) throws Exception {

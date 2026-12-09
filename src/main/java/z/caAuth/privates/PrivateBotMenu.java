@@ -172,26 +172,35 @@ public final class PrivateBotMenu {
     }
 
     private void withOwner(User user, Consumer<Screen> reply, Function<UUID, CompletableFuture<Screen>> request) {
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
-            CompletableFuture<Screen> screen;
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            UUID owner;
             try {
-                UUID owner = binding.getPlayerByBinding(user.platform(), user.bindingId());
-                if (!isEnabled()) {
-                    screen = completedFuture(status("unavailable"));
-                } else if (owner == null) {
-                    screen = completedFuture(status("not-bound"));
-                } else if (api() == null) {
-                    screen = completedFuture(status("unavailable"));
-                } else {
-                    screen = request.apply(owner);
-                }
+                owner = isEnabled() ? binding.getPlayerByBinding(user.platform(), user.bindingId()) : null;
             } catch (RuntimeException e) {
-                screen = CompletableFuture.failedFuture(e);
+                plugin.getLogger().log(java.util.logging.Level.WARNING, "Private menu binding lookup failed", e);
+                reply.accept(status("error"));
+                return;
             }
-            screen.exceptionally(error -> {
-                plugin.getLogger().log(java.util.logging.Level.WARNING, "Private menu failed", error);
-                return status("error");
-            }).thenAccept(reply);
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                CompletableFuture<Screen> screen;
+                try {
+                    if (!isEnabled()) {
+                        screen = completedFuture(status("unavailable"));
+                    } else if (owner == null) {
+                        screen = completedFuture(status("not-bound"));
+                    } else if (api() == null) {
+                        screen = completedFuture(status("unavailable"));
+                    } else {
+                        screen = request.apply(owner);
+                    }
+                } catch (RuntimeException e) {
+                    screen = CompletableFuture.failedFuture(e);
+                }
+                screen.exceptionally(error -> {
+                    plugin.getLogger().log(java.util.logging.Level.WARNING, "Private menu failed", error);
+                    return status("error");
+                }).thenAccept(reply);
+            });
         });
     }
 
@@ -256,26 +265,35 @@ public final class PrivateBotMenu {
     private CompletableFuture<Screen> execute(PrivateChunkApi api, User user, UUID owner, Details source,
                                               Action action, String input, Confirmation pending) {
         Set<String> worlds = affectedWorlds(api, source, action, input, pending);
-        return offlinePermission(owner, action.permission(), worlds).thenCompose(allowed -> onServerThread(() -> {
-            if (!isEnabled() || api() != api) {
-                return status("unavailable");
-            }
-            if (!owner.equals(binding.getPlayerByBinding(user.platform(), user.bindingId()))) {
-                return status("not-bound");
-            }
-            UUID id = source.summary().id();
-            if (!source.equals(api.details(owner, id))) {
-                return status("private-changed");
-            }
-            if (pending != null && targetChanged(api, owner, pending)) {
-                return status("target-changed");
-            }
-            String unboundRecipient = unboundRecipient(action, input, pending == null ? null : pending.target());
-            if (unboundRecipient != null) {
-                return result(api, owner, id, text("recipient-not-bound", "player", unboundRecipient));
-            }
-            return result(api, owner, id, api.execute(owner, id, action, input, allowed));
-        }));
+        CompletableFuture<UUID> ownerCheck = CompletableFuture.supplyAsync(
+                () -> binding.getPlayerByBinding(user.platform(), user.bindingId()));
+        CompletableFuture<String> recipientCheck = CompletableFuture.supplyAsync(
+                () -> unboundRecipient(action, input, pending == null ? null : pending.target()));
+        return offlinePermission(owner, action.permission(), worlds)
+                .thenCombine(ownerCheck, (allowed, currentOwner) -> new Object[]{allowed, currentOwner})
+                .thenCombine(recipientCheck, (pair, unbound) -> new Object[]{pair[0], pair[1], unbound})
+                .thenCompose(data -> onServerThread(() -> {
+                    boolean allowed = (boolean) data[0];
+                    UUID currentOwner = (UUID) data[1];
+                    String unboundRecipient = (String) data[2];
+                    if (!isEnabled() || api() != api) {
+                        return status("unavailable");
+                    }
+                    if (!owner.equals(currentOwner)) {
+                        return status("not-bound");
+                    }
+                    UUID id = source.summary().id();
+                    if (!source.equals(api.details(owner, id))) {
+                        return status("private-changed");
+                    }
+                    if (pending != null && targetChanged(api, owner, pending)) {
+                        return status("target-changed");
+                    }
+                    if (unboundRecipient != null) {
+                        return result(api, owner, id, text("recipient-not-bound", "player", unboundRecipient));
+                    }
+                    return result(api, owner, id, api.execute(owner, id, action, input, allowed));
+                }));
     }
 
     private String unboundRecipient(Action action, String input, Target target) {
@@ -287,7 +305,11 @@ public final class PrivateBotMenu {
         if (boundAccount == null) {
             return playerName;
         }
-        UUID targetAccount = target != null ? target.id() : Bukkit.getOfflinePlayer(playerName).getUniqueId();
+        if (target != null) {
+            return boundAccount.equals(target.id()) ? null : playerName;
+        }
+        org.bukkit.OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(playerName);
+        UUID targetAccount = cached != null ? cached.getUniqueId() : boundAccount;
         return boundAccount.equals(targetAccount) ? null : playerName;
     }
 

@@ -1,6 +1,6 @@
 package z.caAuth.reports;
 
-import org.bukkit.plugin.java.JavaPlugin;
+import z.caAuth.CaAuth;
 import z.caAuth.account.AccountManager;
 import z.caAuth.account.BindingType;
 import z.caAuth.admin.AdminAccounts;
@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 
 public final class ReportService implements AutoCloseable {
     public static final String PREFIX = "rp:";
-    private final JavaPlugin plugin;
+    private final CaAuth plugin;
     private final AccountManager accounts;
     private final AdminAccounts admins;
     private final ReportStore store;
@@ -38,7 +38,7 @@ public final class ReportService implements AutoCloseable {
     private record Input(long report, String action, long expires) {}
     public record Upload(String name, int size, Callable<byte[]> download) {}
 
-    public ReportService(JavaPlugin plugin, AccountManager accounts, AdminAccounts admins, ReportsConfig config,
+    public ReportService(CaAuth plugin, AccountManager accounts, AdminAccounts admins, ReportsConfig config,
                          DiscordModeration discordModeration) {
         this.plugin = plugin;
         this.accounts = accounts;
@@ -48,11 +48,24 @@ public final class ReportService implements AutoCloseable {
         try {
             config.validateLimits();
             this.store = new ReportStore(plugin.getDataFolder().toPath().resolve("db/reports.db"));
+            recoverStuckReports();
             refreshClosedCount();
         } catch (Exception e) {
             throw new IllegalStateException("Cannot open reports database", e);
         }
         worker.scheduleWithFixedDelay(this::flushQuietly, 15, 30, TimeUnit.SECONDS);
+    }
+
+    private void recoverStuckReports() {
+        try {
+            int creating = store.update("UPDATE reports SET status='DRAFT', ticket='' WHERE status='CREATING'");
+            int deciding = store.update("UPDATE reports SET status='OPEN' WHERE status='DECIDING'");
+            if (creating > 0 || deciding > 0) {
+                plugin.getLogger().info("Восстановлено зависших репортов: CREATING=" + creating + ", DECIDING=" + deciding);
+            }
+        } catch (Exception e) {
+            plugin.getLogger().warning("Не удалось восстановить зависшие репорты: " + e.getMessage());
+        }
     }
 
     public ReportsConfig config() { return config; }
@@ -106,11 +119,16 @@ public final class ReportService implements AutoCloseable {
         });
     }
 
-    public void ticketEvidence(String channel,String user,List<Upload> uploads,Consumer<View> failure) {
+    public void ticketEvidence(String channel,String user,List<Upload> uploads,Consumer<String> banNotice,Consumer<View> failure) {
         execute(failure,()-> {
             if(!config.enabled || uploads.isEmpty()) return;
             List<Report> matching=store.query("SELECT * FROM reports WHERE ticket=? AND platform='DISCORD' AND status='OPEN' LIMIT 1",channel);
             if(matching.isEmpty()) return;
+            String ban = plugin.botBan(BindingType.DISCORD, user);
+            if (ban != null) {
+                banNotice.accept(ban);
+                return;
+            }
             Report report=matching.getFirst();
             if(isReporter(report,BindingType.DISCORD,user)) requireOwner(report,BindingType.DISCORD,user); else requireAdmin(BindingType.DISCORD,user);
             saveEvidence(report,uploads);
@@ -217,8 +235,7 @@ public final class ReportService implements AutoCloseable {
                 inputs.remove(key(type,user));
                 if(value.equals("/cancel")) {
                     Report draft=draft(type,user);
-                    if(draft!=null) {
-                        requireOwner(draft,type,user);
+                    if(draft!=null && isReporter(draft,type,user)) {
                         store.transaction(() -> {
                             store.update("DELETE FROM report_evidence WHERE report=?",draft.id());
                             store.update("UPDATE reports SET status='CANCELLED' WHERE id=?",draft.id());
@@ -249,11 +266,17 @@ public final class ReportService implements AutoCloseable {
     private void start(BindingType type,String user,Consumer<View> reply) throws Exception {
         UUID account=accounts.getPlayerByBinding(type,user);
         if(account==null) throw new SecurityException();
-        Report draft=draft(type,user);
-        if(draft!=null) { requireOwner(draft,type,user); return; }
-        if(store.scalar("SELECT count(*) FROM reports WHERE platform=? AND reporter_id=? AND status IN ('OPEN','DRAFT','DECIDING','CREATING')",type.name(),user)>=config.maxOpenPerReporter) { reply.accept(view("limit")); return; }
         String name=accounts.getPlayerName(account);
         if(name==null || !name.matches("[A-Za-z0-9_]{3,16}")) throw new SecurityException();
+        Report draft=draft(type,user);
+        if(draft!=null) {
+            if (!draft.account().equals(account)) {
+                store.update("UPDATE reports SET account=?, reporter=? WHERE id=? AND status='DRAFT'",
+                        account.toString(), name, draft.id());
+            }
+            return;
+        }
+        if(store.scalar("SELECT count(*) FROM reports WHERE platform=? AND reporter_id=? AND status IN ('OPEN','DRAFT','DECIDING','CREATING')",type.name(),user)>=config.maxOpenPerReporter) { reply.accept(view("limit")); return; }
         store.update("INSERT INTO reports(platform,reporter_id,account,reporter,created) VALUES(?,?,?,?,?)",type.name(),user,account.toString(),name,System.currentTimeMillis());
 
     }
@@ -336,8 +359,9 @@ public final class ReportService implements AutoCloseable {
                 applied = plugin.getServer().getScheduler().callSyncMethod(plugin,
                         () -> hook.punish(intent, intent.reason().replace("<", "\\<"), moderatorName)).get(30, TimeUnit.SECONDS);
             } catch(Exception e) {
-                plugin.getLogger().warning("Report #"+report.id()+" punishment outcome uncertain: "+e.getClass().getSimpleName());
-                reply.accept(new View(format("uncertain",intent,Map.of()),List.of()).at("error")); return;
+                store.update("UPDATE reports SET status='OPEN' WHERE id=? AND status='DECIDING'", report.id());
+                plugin.getLogger().warning("Report #"+report.id()+" punishment outcome uncertain: "+e.getClass().getSimpleName() + ": " + e.getMessage());
+                reply.accept(new View(format("uncertain",intent,Map.of()),List.of(choice("back","view:"+report.id()))).at("error")); return;
             }
             if(applied!=FlectoneReportsHook.Result.APPLIED) {
                 store.update("UPDATE reports SET status='OPEN' WHERE id=? AND status='DECIDING'",report.id());
@@ -400,9 +424,46 @@ public final class ReportService implements AutoCloseable {
                     else if(delivery.kind().equals("new")) transport.send(delivery.user(),new View(format("new",report,Map.of()),List.of(choice("list","view:"+report.id()))).at("details"));
                     else if(delivery.kind().equals("result")) transport.send(delivery.user(),new View(format(report.status().equals("ACCEPTED")?"accepted":"rejected",report,Map.of()),List.of()).at("result"));
                     store.update("DELETE FROM report_delivery WHERE id=?",delivery.id());
-                } catch(Exception e) {  }
+                } catch(Exception e) {
+                    handleDeliveryFailure(delivery, e);
+                }
             }
         } catch(Exception e) { plugin.getLogger().warning("Report delivery queue unavailable: "+e.getClass().getSimpleName()); }
+    }
+
+    private void handleDeliveryFailure(ReportStore.Delivery delivery, Exception error) {
+        try {
+            if (isPermanentDiscordError(error)) {
+                store.update("DELETE FROM report_delivery WHERE id=?", delivery.id());
+                plugin.getLogger().fine("Dropped permanently undeliverable report notification #" + delivery.id()
+                        + " (" + delivery.kind() + "): " + error.getMessage());
+                return;
+            }
+            int nextAttempts = delivery.attempts() + 1;
+            if (nextAttempts >= 10) {
+                store.update("DELETE FROM report_delivery WHERE id=?", delivery.id());
+                plugin.getLogger().warning("Dropped report delivery #" + delivery.id()
+                        + " (" + delivery.kind() + ") after " + nextAttempts + " failed attempts: " + error.getMessage());
+                return;
+            }
+            long backoffMs = 30_000L * (1L << Math.min(nextAttempts - 1, 6));
+            store.recordDeliveryFailure(delivery.id(), nextAttempts, System.currentTimeMillis() + backoffMs);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static boolean isPermanentDiscordError(Throwable error) {
+        Throwable cur = error;
+        while (cur != null) {
+            if (cur instanceof net.dv8tion.jda.api.exceptions.ErrorResponseException ere) {
+                int code = ere.getErrorCode();
+                if (code == 50007 || code == 10003 || code == 10007 || code == 10013 || code == 50013) {
+                    return true;
+                }
+            }
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     public String format(String key,Report report,Map<String,String> extra) throws Exception {

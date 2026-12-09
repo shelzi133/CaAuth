@@ -208,6 +208,10 @@ module:
 
 Модуль «Мои приваты» включается в `config.yml` через `module.privates.enabled`. В `module/privates/privates-messages.yml` настраиваются подписи и стили кнопок, цвета embed, подсказки, карточки, подтверждения и результаты операций. Изменения применяются через `/caauth reload`.
 
+Для банов FlectonePulse включите `module.flectonepulse.enabled` в `config.yml`. В `module/flectonepulse/fp-config.yml` задайте `discord-appeal-url` для Discord, `telegram-appeal-url` для Telegram и общую ссылку `rules-url`. При обновлении прежняя ссылка `appeal-url` переносится в оба поля, если они ещё не заданы. Пустые ссылки скрываются. Параметры `notify-on-ban`, `block-bot-during-ban` и `ban-linked-accounts` включают личные уведомления, блокировку команд и кнопок, а также выдачу того же бана основному аккаунту и привязанным твинкам. Шаблон уведомления и ответа бота находится в `module/flectonepulse/fp-messages.yml` под ключом `personal-ban.text`. Настройки применяются через `/caauth reload`.
+
+Для досрочного снятия общего бана используйте `/unban` для игрока, указанного в уведомлении. CaAuth снимет созданные для этого бана копии. Бот вернёт доступ, когда на связанных аккаунтах закончатся все действующие баны.
+
 Позиция «Моих приватов» в главном меню задаётся ключом `privates` в списках `skins.layout.discord-main` и `skins.layout.telegram-main` файла `bot-messages.yml`. Кнопки в карточке привата настраиваются в `layout.detail-rows` файла `module/privates/privates-messages.yml`: до четырёх рядов по пять кнопок.
 
 В том же файле список `world-aliases` задаёт точное имя мира (`world`), его название в интерфейсе (`display-name`) и список псевдонимов (`aliases`). Бот принимает отображаемые названия и псевдонимы без учёта регистра. Например, для `world_the_end` подходят `энд`, `ЭНД` и `край`.

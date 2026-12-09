@@ -23,12 +23,14 @@ public final class ReportTicketCreator {
             if(ticket!=null && !ticket.isEmpty()) {
                 try { transport.deleteTicket(ticket); }
                 catch(Exception cleanup) {
-                    store.update("UPDATE reports SET ticket=? WHERE id=?",ticket,creating.id());
                     error.addSuppressed(cleanup);
-                    throw error;
+                    try {
+                        store.queue(z.caAuth.account.BindingType.DISCORD, ticket, creating.id(), "delete");
+                    } catch (Exception ignored) {
+                    }
                 }
             }
-            store.update("UPDATE reports SET status='DRAFT' WHERE id=? AND status='CREATING'",creating.id());
+            store.update("UPDATE reports SET status='DRAFT', ticket='' WHERE id=? AND status='CREATING'",creating.id());
             throw error;
         }
     }

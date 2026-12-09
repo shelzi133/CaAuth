@@ -25,6 +25,7 @@ public class BindingService {
     private final AuthMessagesConfig authMessagesConfig;
     private final CodeAttemptLimiter attemptLimiter;
     private final PlayerKicker playerKicker;
+    private final z.caAuth.config.MainConfig mainConfig;
     private volatile Consumer<String> discordUnbindHandler;
 
     public void setDiscordUnbindHandler(Consumer<String> handler) {
@@ -32,7 +33,8 @@ public class BindingService {
     }
 
     public BindingService(AccountManager accountManager, JavaPlugin plugin, AuthMessagesConfig authMessagesConfig,
-                          CodeAttemptLimiter attemptLimiter, PlayerKicker playerKicker) {
+                          CodeAttemptLimiter attemptLimiter, PlayerKicker playerKicker, z.caAuth.config.MainConfig mainConfig) {
+        this.mainConfig = mainConfig;
         this.accountManager = accountManager;
         this.plugin = plugin;
         this.authMessagesConfig = authMessagesConfig;
@@ -65,12 +67,13 @@ public class BindingService {
     }
 
     private boolean bind(UUID playerUUID, BindingType type, String bindingId) {
-        UUID existingPlayer = accountManager.getPlayerByBinding(type, bindingId);
-        if (existingPlayer != null && !existingPlayer.equals(playerUUID)) {
+        try {
+            if (!accountManager.bindIfFree(playerUUID, type, bindingId)) {
+                return false;
+            }
+        } catch (AccountRepository.DatabaseUnavailableException e) {
             return false;
         }
-
-        accountManager.bind(playerUUID, type, bindingId);
 
         String message = type == BindingType.DISCORD
                 ? authMessagesConfig.getAccountBoundSuccessDiscord()
@@ -79,6 +82,11 @@ public class BindingService {
             Player player = Bukkit.getPlayer(playerUUID);
             if (player != null) {
                 Colors.sendMessage(player, message);
+                var address = player.getAddress();
+                if (!mainConfig.isVelocityMode() && address != null && address.getAddress() != null) {
+                    String ip = address.getAddress().getHostAddress();
+                    Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> accountManager.rememberLoginIp(playerUUID, ip));
+                }
             }
         });
         return true;
@@ -89,24 +97,34 @@ public class BindingService {
             return false;
         }
 
-        List<AccountRepository.TwinkRow> twinks = accountManager.isTwink(playerUUID)
-                ? List.of()
-                : accountManager.getTwinks(playerUUID);
         String kickMessage = authMessagesConfig.getUnbindingKick();
-
         String playerName = getPlayerName(playerUUID);
         String discordId = getDiscordId(playerUUID);
-        accountManager.unbindAccount(playerUUID);
-        accountManager.deleteTwinks(playerUUID);
-        Consumer<String> handler = discordUnbindHandler;
-        if (handler != null && discordId != null && !discordId.isBlank()) {
-            handler.accept(discordId);
-        }
+        List<AccountRepository.TwinkRow> twinks = accountManager.unbindWithTwinks(playerUUID);
+        notifyDiscordUnbind(discordId);
         playerKicker.kick(playerUUID, playerName, kickMessage);
         for (AccountRepository.TwinkRow twink : twinks) {
             playerKicker.kick(twink.uuid(), twink.name(), kickMessage);
         }
         return true;
+    }
+
+    public void notifyDiscordUnbind(String discordId) {
+        Consumer<String> handler = discordUnbindHandler;
+        if (handler != null && discordId != null && !discordId.isBlank()) {
+            handler.accept(discordId);
+        }
+    }
+
+    public void kickDeletedAccount(UUID playerUUID, String playerName, String discordId, List<AccountRepository.TwinkRow> twinks) {
+        notifyDiscordUnbind(discordId);
+        String kickMessage = authMessagesConfig.getUnbindingKick();
+        playerKicker.kick(playerUUID, playerName, kickMessage);
+        if (twinks != null) {
+            for (AccountRepository.TwinkRow twink : twinks) {
+                playerKicker.kick(twink.uuid(), twink.name(), kickMessage);
+            }
+        }
     }
 
     public UUID getPlayerByBinding(BindingType type, String bindingId) {

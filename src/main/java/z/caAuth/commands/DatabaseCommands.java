@@ -87,7 +87,8 @@ public class DatabaseCommands {
     @Subcommand("delete")
     public void delete(BukkitCommandActor actor, String nick) {
         execute(actor, () -> {
-            storage.deletePlayer(nick);
+            AccountRepository.DeletedPlayerInfo deleted = storage.deletePlayer(nick);
+            plugin.bindingService().kickDeletedAccount(deleted.uuid(), deleted.name(), deleted.discordId(), deleted.twinks());
             return messages.database.deleted.replace("{player}", nick);
         });
     }

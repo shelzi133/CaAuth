@@ -6,6 +6,7 @@ import revxrsal.commands.Lamp;
 import revxrsal.commands.bukkit.BukkitLamp;
 import revxrsal.commands.bukkit.actor.BukkitCommandActor;
 import z.caAuth.account.AccountManager;
+import z.caAuth.account.BindingType;
 import z.caAuth.account.AccountRepository;
 import z.caAuth.account.RegisteredPlayerNames;
 import z.caAuth.admin.AdminAccounts;
@@ -52,14 +53,15 @@ import z.caAuth.skins.SkinService;
 import z.caAuth.skins.SkinsGui;
 import z.caAuth.titul.TitulService;
 
+import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public final class CaAuth extends JavaPlugin {
 
     private MainConfig mainConfig;
-    private FpConfig fpConfig;
-    private FpMessages fpMessages;
+    private volatile FpConfig fpConfig;
+    private volatile FpMessages fpMessages;
     private AuthConfig authConfig;
     private AuthMessagesConfig authMessagesConfig;
     private TelegramBotMessages telegramBotMessages;
@@ -80,9 +82,14 @@ public final class CaAuth extends JavaPlugin {
     private SkinsGui skinsGui;
 
     private BotManager botManager;
-    private FlectoneModerationListener flectoneModerationListener;
+    private volatile FlectoneModerationListener flectoneModerationListener;
     private TitulService titulService;
+    private VelocityClient velocityClient;
     private VelocityBridge velocityBridge;
+    private LoginConfirmationListener loginConfirmationListener;
+    private LuckPermsRoleListener luckPermsRoleListener;
+    private ActiveRoleService activeRoleService;
+    private final java.util.concurrent.atomic.AtomicBoolean planHooked = new java.util.concurrent.atomic.AtomicBoolean();
 
     @Override
     public void onEnable() {
@@ -110,8 +117,14 @@ public final class CaAuth extends JavaPlugin {
         if (flectoneModerationListener != null) {
             flectoneModerationListener.close();
         }
+        if (luckPermsRoleListener != null) {
+            luckPermsRoleListener.close();
+        }
         if (velocityBridge != null) {
             velocityBridge.stop();
+        }
+        if (velocityClient != null) {
+            velocityClient.close();
         }
         if (botManager != null) {
             botManager.stopBots();
@@ -146,10 +159,10 @@ public final class CaAuth extends JavaPlugin {
     private void initServices() {
         accountRepository = new AccountRepository(getDataFolder(), getLogger(), mainConfig.database);
         accountManager = new AccountManager(accountRepository, authConfig);
-        VelocityClient velocityClient = new VelocityClient(mainConfig, getLogger());
+        velocityClient = new VelocityClient(mainConfig, getLogger());
         CodeAttemptLimiter attemptLimiter = new CodeAttemptLimiter(authConfig);
         bindingService = new BindingService(accountManager, this, authMessagesConfig,
-                attemptLimiter, new PlayerKicker(this, mainConfig, velocityClient));
+                attemptLimiter, new PlayerKicker(this, mainConfig, velocityClient), mainConfig);
         twinkService = new TwinkService(accountManager, bindingService, velocityClient, mainConfig, authConfig,
                 attemptLimiter);
         passwordService = new PasswordService(bindingService, velocityClient, mainConfig, authConfig);
@@ -177,10 +190,24 @@ public final class CaAuth extends JavaPlugin {
     }
 
     private void hookFlectoneModeration(DiscordModeration discordModeration) {
+        hookFlectoneModeration(discordModeration, 0);
+    }
+
+    private void hookFlectoneModeration(DiscordModeration discordModeration, int attempt) {
         getServer().getScheduler().runTask(this, () -> {
             try {
                 if (getServer().getPluginManager().isPluginEnabled("FlectonePulse")) {
-                    flectoneModerationListener = FlectoneModerationListener.register(discordModeration);
+                    flectoneModerationListener = FlectoneModerationListener.register(discordModeration,
+                            getLogger(), accountManager, accountRepository,
+                            () -> mainConfig.module.flectonepulse.enabled, () -> fpConfig, () -> fpMessages,
+                            botManager::sendBanNotice);
+                    if (flectoneModerationListener == null) {
+                        if (attempt < 15) {
+                            getServer().getScheduler().runTaskLater(this, () -> hookFlectoneModeration(discordModeration, attempt + 1), 40L);
+                            return;
+                        }
+                        getLogger().warning("FlectonePulse API не стал готов после 15 попыток — синхронизация наказаний отключена.");
+                    }
                 }
                 if (flectoneModerationListener == null && mainConfig.module.flectonepulse.enabled) {
                     getLogger().warning("FlectonePulse отсутствует или его API не готов к регистрации наказаний.");
@@ -189,6 +216,32 @@ public final class CaAuth extends JavaPlugin {
                 getLogger().log(Level.WARNING, "Не удалось подключить события FlectonePulse для синхронизации наказаний", error);
             }
         });
+    }
+
+    public String botBan(BindingType type, String id) {
+        var listener = flectoneModerationListener;
+        return listener == null ? null : listener.blockedMessage(type, id);
+    }
+
+    public boolean personalBanEmbed() {
+        return fpMessages.personalBan.embed;
+    }
+
+    public void reportedBan(UUID player, int banId, String moderator) {
+        var listener = flectoneModerationListener;
+        if (listener == null) return;
+        Runnable task = () -> {
+            try {
+                listener.reportedBan(player, banId, moderator);
+            } catch (RuntimeException error) {
+                getLogger().log(Level.WARNING, "Ошибка синхронизации выданного по жалобе бана " + banId, error);
+            }
+        };
+        if (org.bukkit.Bukkit.isPrimaryThread()) {
+            getServer().getScheduler().runTaskAsynchronously(this, task);
+        } else {
+            task.run();
+        }
     }
 
     private void startBots() {
@@ -203,6 +256,31 @@ public final class CaAuth extends JavaPlugin {
         return accountRepository;
     }
 
+    public BindingService bindingService() {
+        return bindingService;
+    }
+
+    public synchronized void onConfigReloaded() {
+        if (velocityBridge != null) {
+            velocityBridge.reload();
+        }
+        syncLoginListener();
+        if (luckPermsRoleListener != null) {
+            luckPermsRoleListener.register();
+        }
+    }
+
+    private void syncLoginListener() {
+        boolean shouldRunStandalone = mainConfig.module.auth.enabled && !mainConfig.isVelocityMode();
+        if (shouldRunStandalone && loginConfirmationListener == null) {
+            loginConfirmationListener = new LoginConfirmationListener(loginConfirmationManager);
+            getServer().getPluginManager().registerEvents(loginConfirmationListener, this);
+        } else if (!shouldRunStandalone && loginConfirmationListener != null) {
+            org.bukkit.event.HandlerList.unregisterAll(loginConfirmationListener);
+            loginConfirmationListener = null;
+        }
+    }
+
     private void registerCommands() {
         RegisteredPlayerNames registeredPlayerNames = new RegisteredPlayerNames(this, accountManager);
         registeredPlayerNames.refreshAsync();
@@ -213,12 +291,13 @@ public final class CaAuth extends JavaPlugin {
                         providers.addProvider(OfflinePlayer.class, context -> registeredPlayerNames.get()))
                 .build();
 
+        activeRoleService = new ActiveRoleService(accountManager, botManager::getDiscordBot, rolesConfig);
+
         lamp.register(
                 new z.caAuth.commands.DatabaseCommands(this, accountRepository, authMessagesConfig),
                 new BindingCommand(this, accountManager, authMessagesConfig, mainConfig),
                 new UnbindCommand(this, accountManager, bindingService, authMessagesConfig),
-                new ActivityPlayerCommand(this,
-                        new ActiveRoleService(accountManager, botManager::getDiscordBot), authMessagesConfig),
+                new ActivityPlayerCommand(this, activeRoleService, authMessagesConfig),
                 new SkinsCommand(skinsGui, skinService, skinsConfig, authMessagesConfig),
                 new CaAuthCommand(this, authConfig, authMessagesConfig, discordBotMessages,
                         telegramBotMessages, rolesConfig, accountManager, mainConfig, botManager,
@@ -226,27 +305,42 @@ public final class CaAuth extends JavaPlugin {
     }
 
     private void registerListeners() {
-        if (!mainConfig.isVelocityMode()) {
-            getServer().getPluginManager().registerEvents(new LoginConfirmationListener(loginConfirmationManager), this);
-        }
+        syncLoginListener();
         getServer().getPluginManager().registerEvents(new LoginConfirmationFreezeListener(loginConfirmationManager, authMessagesConfig), this);
         getServer().getPluginManager().registerEvents(skinsGui, this);
 
-        new LuckPermsRoleListener(this, botManager::getDiscordBot, rolesConfig).register();
+        luckPermsRoleListener = new LuckPermsRoleListener(this, botManager::getDiscordBot, rolesConfig);
+        luckPermsRoleListener.register();
     }
 
     private void hookPlanNextTick() {
         getServer().getScheduler().runTask(this, () -> {
-            PlaytimeProvider playtimeProvider = getServer().getPluginManager().isPluginEnabled("Plan")
-                    ? new PlanHook(rolesConfig).hookIntoPlan().orElse(null)
-                    : null;
-            if (playtimeProvider == null) {
-                getLogger().warning("Plan API не найден или не готов — роли по времени игры работать не будут.");
+            if (!getServer().getPluginManager().isPluginEnabled("Plan")) {
+                getLogger().warning("Plan API не найден — роли по времени игры работать не будут.");
                 return;
             }
-            getServer().getPluginManager().registerEvents(
-                    new ActiveRoleSyncScheduler(this, accountManager, botManager::getDiscordBot, rolesConfig, playtimeProvider),
-                    this);
+            PlanHook planHook = new PlanHook(rolesConfig);
+            PlaytimeProvider playtimeProvider = planHook.hookIntoPlan().orElse(null);
+            if (playtimeProvider != null) {
+                attachPlan(playtimeProvider);
+                return;
+            }
+            getLogger().info("Plan API ещё не готов, ожидаем событие инициализации Plan...");
+            planHook.registerEnableListener(provider ->
+                    getServer().getScheduler().runTask(this, () -> attachPlan(provider)));
         });
+    }
+
+    private void attachPlan(PlaytimeProvider playtimeProvider) {
+        if (!planHooked.compareAndSet(false, true)) {
+            return;
+        }
+        if (activeRoleService != null) {
+            activeRoleService.setPlaytimeProvider(playtimeProvider);
+        }
+        getServer().getPluginManager().registerEvents(
+                new ActiveRoleSyncScheduler(this, accountManager, botManager::getDiscordBot, rolesConfig, playtimeProvider),
+                this);
+        getLogger().info("Plan API подключён — роли по времени игры активны.");
     }
 }

@@ -175,7 +175,14 @@ public class ReportsConfig extends OkaeriConfig {
         if(discordPublicationPerRow<0 || discordPublicationPerRow>5) throw new IllegalArgumentException("Invalid discordPublicationPerRow");
 
         if(punishmentDurations==null || punishmentDurations.size()>100 || maxReasonLength<1 || maxReasonLength>1000 || discordButtonsPerRow<1 || discordButtonsPerRow>5) throw new IllegalArgumentException("Invalid report presentation");
-        for(String style:buttonStyles.values()) if(!java.util.Set.of("PRIMARY","SECONDARY","SUCCESS","DANGER").contains(style.toUpperCase(java.util.Locale.ROOT))) throw new IllegalArgumentException("Invalid button style");
+        var validStyles = java.util.Set.of("PRIMARY","SECONDARY","SUCCESS","DANGER");
+        for(String style:buttonStyles.values()) if(style==null || !validStyles.contains(style.toUpperCase(java.util.Locale.ROOT))) throw new IllegalArgumentException("Invalid button style");
+        for(String style:java.util.List.of(
+                discordActionStyle == null ? "" : discordActionStyle,
+                discordBackStyle == null ? "" : discordBackStyle,
+                discordRejectStyle == null ? "" : discordRejectStyle)) {
+            if(!validStyles.contains(style.toUpperCase(java.util.Locale.ROOT))) throw new IllegalArgumentException("Invalid report button style: " + style);
+        }
         java.awt.Color.decode(discordInfoColor); java.awt.Color.decode(discordSuccessColor); java.awt.Color.decode(discordErrorColor);
         for(String duration:punishmentDurations) z.caAuth.reports.ReportService.parseDuration(duration,maxDurationSeconds);
         if (maxAttachments < 1 || maxAttachments > 10 || maxAttachmentBytes < 1 || maxAttachmentBytes > 8 * 1024 * 1024

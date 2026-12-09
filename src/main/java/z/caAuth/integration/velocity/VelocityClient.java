@@ -51,16 +51,30 @@ public class VelocityClient {
         JsonObject body = new JsonObject();
         body.addProperty("name", name);
         body.addProperty("password", password);
-        return postAll("/password/change", body, "смена пароля")
+        List<MainConfig.ProxyApi> targets = endpoints();
+        if (targets.isEmpty()) {
+            return CompletableFuture.completedFuture(PasswordResult.UNAVAILABLE);
+        }
+        return postAll("/password/change", body, "смена пароля", 15)
                 .thenApply(responses -> {
+                    if (responses.size() < targets.size()) {
+                        return PasswordResult.UNAVAILABLE;
+                    }
                     List<String> results = responses.stream()
                             .map(response -> response.get("result").getAsString())
                             .toList();
-                    if (results.contains("OK")) {
+                    if (results.stream().allMatch("OK"::equals)) {
                         return PasswordResult.OK;
                     }
-                    return results.contains("NOT_FOUND") ? PasswordResult.NOT_FOUND : PasswordResult.UNAVAILABLE;
+                    if (results.stream().allMatch("NOT_FOUND"::equals)) {
+                        return PasswordResult.NOT_FOUND;
+                    }
+                    return PasswordResult.UNAVAILABLE;
                 });
+    }
+
+    public void close() {
+        http.close();
     }
 
     public CompletableFuture<PlayerLookup> findPlayer(String name) {
@@ -97,10 +111,22 @@ public class VelocityClient {
     }
 
     private CompletableFuture<List<JsonObject>> postAll(String path, JsonObject body, String label) {
+        return postAll(path, body, label, 1);
+    }
+
+    private CompletableFuture<List<JsonObject>> postAll(String path, JsonObject body, String label, int minTimeoutSeconds) {
         List<CompletableFuture<JsonObject>> futures = new ArrayList<>();
         for (MainConfig.ProxyApi api : endpoints()) {
-            futures.add(post(api, path, body).exceptionally(error -> {
-                logger.warning("Velocity " + api.host + ":" + api.port + " (" + label + "): " + describe(error));
+            CompletableFuture<JsonObject> call;
+            try {
+                call = post(api, path, body, minTimeoutSeconds);
+            } catch (RuntimeException e) {
+                call = CompletableFuture.failedFuture(e);
+            }
+            futures.add(call.exceptionally(error -> {
+                String host = api != null ? api.host : "null";
+                int port = api != null ? api.port : 0;
+                logger.warning("Velocity " + host + ":" + port + " (" + label + "): " + describe(error));
                 return null;
             }));
         }
@@ -111,11 +137,20 @@ public class VelocityClient {
                         .toList());
     }
 
-    private CompletableFuture<JsonObject> post(MainConfig.ProxyApi api, String path, JsonObject body) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://" + api.host + ":" + api.port + path))
-                .timeout(Duration.ofSeconds(Math.max(1, api.timeoutSeconds)))
+    private CompletableFuture<JsonObject> post(MainConfig.ProxyApi api, String path, JsonObject body, int minTimeoutSeconds) {
+        if (api == null || api.host == null || api.host.isBlank()) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("proxyApi.host is empty"));
+        }
+        String secret = mainConfig.module.auth.velocity.secret;
+        if (secret == null || secret.isBlank()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("module.auth.velocity.secret is empty"));
+        }
+        String scheme = api.useTls ? "https" : "http";
+        int timeoutSeconds = Math.max(minTimeoutSeconds, Math.max(1, api.timeoutSeconds));
+        HttpRequest request = HttpRequest.newBuilder(URI.create(scheme + "://" + api.host.trim() + ":" + api.port + path))
+                .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Content-Type", "application/json; charset=utf-8")
-                .header("X-Auth-Secret", mainConfig.module.auth.velocity.secret)
+                .header("X-Auth-Secret", secret)
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
                 .build();
 

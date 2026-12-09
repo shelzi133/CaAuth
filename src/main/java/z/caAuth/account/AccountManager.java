@@ -101,12 +101,52 @@ public class AccountManager {
         storage.setOverridden(playerUUID, overridden);
     }
 
+    public int getActiveRoleState(UUID playerUUID) {
+        return storage.getOverriddenState(playerUUID);
+    }
+
+    public void setActiveRoleState(UUID playerUUID, int state) {
+        storage.setOverriddenState(playerUUID, state);
+    }
+
+    public boolean isAccountBoundStrict(UUID playerUUID) {
+        return storage.isBoundStrict(playerUUID);
+    }
+
+    public boolean bindIfFree(UUID playerUUID, BindingType type, String bindingId) {
+        return storage.bindIfFree(playerUUID, type.getId(), bindingId);
+    }
+
+    public boolean bindTwinkIfValid(UUID twinkUUID, UUID ownerUUID, String twinkName) {
+        return storage.bindTwinkIfValid(twinkUUID, ownerUUID, twinkName);
+    }
+
+    public List<AccountRepository.TwinkRow> unbindWithTwinks(UUID playerUUID) {
+        return storage.unbindWithTwinks(playerUUID);
+    }
+
+    public void updatePlayerName(UUID playerUUID, String playerName) {
+        storage.updatePlayerNameIfPresent(playerUUID, playerName);
+    }
+
     public boolean isNameBound(String playerName) {
         return getBoundPlayerByName(playerName) != null;
     }
 
     public UUID getBoundPlayerByName(String playerName) {
         return storage.getBoundPlayerByName(playerName);
+    }
+
+    public UUID getOwner(UUID uuid) {
+        return storage.getOwner(uuid);
+    }
+
+    public boolean hasOtherBoundAccountAtIp(UUID uuid, String ip) {
+        return storage.hasOtherBoundAccountAtIp(uuid, ip);
+    }
+
+    public void rememberLoginIp(UUID uuid, String ip) {
+        if (ip != null) storage.setLastConfirmedIp(uuid, ip);
     }
 
     public boolean isTwink(UUID playerUUID) {

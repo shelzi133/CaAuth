@@ -37,9 +37,13 @@ public class UnbindCommand {
             return;
         }
 
-        UUID playerUUID = target.getUniqueId();
-        String playerName = target.getName() != null ? target.getName() : playerUUID.toString();
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> unbind(sender, playerUUID, playerName));
+        UUID fallbackUUID = target.getUniqueId();
+        String playerName = target.getName() != null ? target.getName() : fallbackUUID.toString();
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            UUID resolved = target.getName() != null ? accountManager.getBoundPlayerByName(target.getName()) : null;
+            UUID playerUUID = resolved != null ? resolved : fallbackUUID;
+            unbind(sender, playerUUID, playerName);
+        });
     }
 
     private void unbind(CommandSender sender, UUID playerUUID, String playerName) {

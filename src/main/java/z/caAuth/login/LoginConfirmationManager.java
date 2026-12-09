@@ -12,6 +12,7 @@ import z.caAuth.config.AuthMessagesConfig;
 import z.caAuth.util.Colors;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,6 +26,7 @@ public class LoginConfirmationManager {
 
     private final Map<BindingType, ChatBot> bots = new ConcurrentHashMap<>();
 
+    private final Set<UUID> preFreeze = ConcurrentHashMap.newKeySet();
     private final Map<String, Pending> pendingByToken = new ConcurrentHashMap<>();
     private final Map<UUID, String> activeTokenByPlayer = new ConcurrentHashMap<>();
     private final Map<String, ExternalPending> externalByToken = new ConcurrentHashMap<>();
@@ -51,44 +53,90 @@ public class LoginConfirmationManager {
     }
 
     public void requestConfirmation(Player player) {
-        if (!pluginConfig.bots.loginConfirmation.enabled) {
-            return;
-        }
-
         UUID playerUUID = player.getUniqueId();
         String playerName = player.getName();
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> requestConfirmationAsync(playerUUID, playerName));
+        var address = player.getAddress();
+        String ip = address == null || address.getAddress() == null ? null : address.getAddress().getHostAddress();
+        if (pluginConfig.bots.loginConfirmation.enabled) {
+            preFreeze.add(playerUUID);
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                boolean bound;
+                try {
+                    bound = accountManager.isAccountBoundStrict(playerUUID);
+                } catch (z.caAuth.account.AccountRepository.DatabaseUnavailableException e) {
+                    plugin.getLogger().warning("БД недоступна при проверке входа игрока " + playerName + ", игрок будет кикнут.");
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        preFreeze.remove(playerUUID);
+                        Player online = Bukkit.getPlayer(playerUUID);
+                        if (online != null && online.isOnline()) {
+                            online.kickPlayer(authMessagesConfig.getLoginConfirmationBotUnavailableKick());
+                        }
+                    });
+                    return;
+                }
+                if (!bound) {
+                    preFreeze.remove(playerUUID);
+                    if (accountManager.hasOtherBoundAccountAtIp(playerUUID, ip)) {
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (player.isOnline()) Colors.sendMessage(player, authMessagesConfig.binding.twinkSuggestion);
+                        });
+                    }
+                    return;
+                }
+                accountManager.updatePlayerName(playerUUID, playerName);
+                requestConfirmationAsync(playerUUID, playerName, ip);
+            } catch (Throwable t) {
+                preFreeze.remove(playerUUID);
+                throw t;
+            }
+        });
     }
 
-    private void requestConfirmationAsync(UUID playerUUID, String playerName) {
-        if (!accountManager.isAccountBound(playerUUID)) {
+    private void requestConfirmationAsync(UUID playerUUID, String playerName, String ip) {
+        if (!pluginConfig.bots.loginConfirmation.enabled) {
+            preFreeze.remove(playerUUID);
+            accountManager.rememberLoginIp(playerUUID, ip);
             return;
         }
 
         long now = System.currentTimeMillis() / 1000L;
         long lastConfirmed = accountManager.getLastConfirmedAt(playerUUID);
+        String lastConfirmedIp = accountManager.getLastConfirmedIp(playerUUID);
         long intervalSeconds = Math.max(0, pluginConfig.bots.loginConfirmation.intervalHours) * 3600L;
-        if (intervalSeconds > 0 && now - lastConfirmed < intervalSeconds) {
+        boolean sameIp = ip != null && ip.equals(lastConfirmedIp);
+        if (sameIp && intervalSeconds > 0 && now - lastConfirmed < intervalSeconds) {
+            preFreeze.remove(playerUUID);
+            return;
+        }
+
+        if (!preFreeze.contains(playerUUID)) {
             return;
         }
 
         cancelPending(playerUUID);
+        preFreeze.add(playerUUID);
 
         BindingType bindingType = accountManager.getBindingType(playerUUID);
         int timeoutSeconds = getTimeoutSeconds();
         String token = UUID.randomUUID().toString();
 
         BukkitTask kickTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            pendingByToken.remove(token);
+            if (pendingByToken.remove(token) == null) {
+                return;
+            }
             activeTokenByPlayer.remove(playerUUID, token);
+            preFreeze.remove(playerUUID);
             Player online = Bukkit.getPlayer(playerUUID);
             if (online != null && online.isOnline()) {
                 online.kickPlayer(authMessagesConfig.getLoginConfirmationTimeoutKick());
             }
         }, timeoutSeconds * 20L);
 
-        pendingByToken.put(token, new Pending(playerUUID, kickTask));
+        pendingByToken.put(token, new Pending(playerUUID, kickTask, ip));
         activeTokenByPlayer.put(playerUUID, token);
+        preFreeze.remove(playerUUID);
 
         if (!sendRequest(playerUUID, playerName, token, timeoutSeconds)) {
             plugin.getLogger().warning("Не удалось отправить запрос подтверждения входа игроку "
@@ -97,7 +145,7 @@ public class LoginConfirmationManager {
                 if (!token.equals(activeTokenByPlayer.get(playerUUID))) {
                     return;
                 }
-                cancelPending(playerUUID);
+                cancelPending(playerUUID, token);
                 Player online = Bukkit.getPlayer(playerUUID);
                 if (online != null && online.isOnline()) {
                     online.kickPlayer(authMessagesConfig.getLoginConfirmationBotUnavailableKick());
@@ -109,7 +157,7 @@ public class LoginConfirmationManager {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player online = Bukkit.getPlayer(playerUUID);
             if (online == null || !online.isOnline()) {
-                cancelPending(playerUUID);
+                cancelPending(playerUUID, token);
                 return;
             }
             if (token.equals(activeTokenByPlayer.get(playerUUID))) {
@@ -121,14 +169,18 @@ public class LoginConfirmationManager {
     }
 
     public CompletableFuture<ExternalResult> requestExternalConfirmation(UUID playerUUID, String playerName) {
-        cancelExternal(playerUUID);
+        return requestExternalConfirmation(playerUUID, playerName, null);
+    }
+
+    public CompletableFuture<ExternalResult> requestExternalConfirmation(UUID playerUUID, String playerName, String requestId) {
+        cancelExternal(playerUUID, null);
 
         int timeoutSeconds = getTimeoutSeconds();
         String token = UUID.randomUUID().toString();
 
         CompletableFuture<ExternalResult> future = new CompletableFuture<ExternalResult>()
                 .completeOnTimeout(ExternalResult.TIMEOUT, timeoutSeconds, TimeUnit.SECONDS);
-        externalByToken.put(token, new ExternalPending(playerUUID, future));
+        externalByToken.put(token, new ExternalPending(playerUUID, requestId, future));
         externalTokenByPlayer.put(playerUUID, token);
         future.whenComplete((result, error) -> {
             externalByToken.remove(token);
@@ -159,12 +211,20 @@ public class LoginConfirmationManager {
     }
 
     public void cancelExternal(UUID playerUUID) {
+        cancelExternal(playerUUID, null);
+    }
+
+    public void cancelExternal(UUID playerUUID, String requestId) {
         String token = externalTokenByPlayer.get(playerUUID);
         if (token == null) {
             return;
         }
         ExternalPending pending = externalByToken.get(token);
         if (pending != null) {
+            if (requestId != null && !requestId.isBlank() && pending.requestId != null
+                    && !requestId.equals(pending.requestId)) {
+                return;
+            }
             pending.future.complete(ExternalResult.CANCELLED);
         }
     }
@@ -183,7 +243,7 @@ public class LoginConfirmationManager {
         activeTokenByPlayer.remove(pending.playerUUID, token);
 
         pending.kickTask.cancel();
-        accountManager.markConfirmed(pending.playerUUID, null);
+        accountManager.markConfirmed(pending.playerUUID, pending.ip);
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player player = Bukkit.getPlayer(pending.playerUUID);
             if (player != null && player.isOnline()) {
@@ -215,10 +275,11 @@ public class LoginConfirmationManager {
     }
 
     public boolean isPending(UUID playerUUID) {
-        return activeTokenByPlayer.containsKey(playerUUID);
+        return preFreeze.contains(playerUUID) || activeTokenByPlayer.containsKey(playerUUID);
     }
 
     public void cancelPending(UUID playerUUID) {
+        preFreeze.remove(playerUUID);
         String token = activeTokenByPlayer.remove(playerUUID);
         if (token == null) {
             return;
@@ -229,12 +290,25 @@ public class LoginConfirmationManager {
         }
     }
 
+    private void cancelPending(UUID playerUUID, String expectedToken) {
+        preFreeze.remove(playerUUID);
+        if (!activeTokenByPlayer.remove(playerUUID, expectedToken)) {
+            return;
+        }
+        Pending pending = pendingByToken.remove(expectedToken);
+        if (pending != null) {
+            pending.kickTask.cancel();
+        }
+    }
+
     private static final class ExternalPending {
         final UUID playerUUID;
+        final String requestId;
         final CompletableFuture<ExternalResult> future;
 
-        ExternalPending(UUID playerUUID, CompletableFuture<ExternalResult> future) {
+        ExternalPending(UUID playerUUID, String requestId, CompletableFuture<ExternalResult> future) {
             this.playerUUID = playerUUID;
+            this.requestId = requestId;
             this.future = future;
         }
     }
@@ -243,7 +317,10 @@ public class LoginConfirmationManager {
         final UUID playerUUID;
         final BukkitTask kickTask;
 
-        Pending(UUID playerUUID, BukkitTask kickTask) {
+        final String ip;
+
+        Pending(UUID playerUUID, BukkitTask kickTask, String ip) {
+            this.ip = ip;
             this.playerUUID = playerUUID;
             this.kickTask = kickTask;
         }

@@ -100,16 +100,31 @@ public class TitulService {
         return z.caAuth.util.CountedButtonLabel.format(template,pending().size());
     }
 
+    private static final java.util.regex.Pattern PLACEHOLDER =
+            java.util.regex.Pattern.compile("\\{(count|id|player|title|date)}");
+
     public String format(String template, TitulRequest request) {
-        String text = template.replace("{count}", String.valueOf(pending().size()));
-        if (request == null) {
-            return text;
+        if (template == null) {
+            return "";
         }
-        return text
-                .replace("{id}", String.valueOf(request.id()))
-                .replace("{player}", request.playerName())
-                .replace("{title}", request.plainTitle())
-                .replace("{date}", date(request.createdAt()));
+        String countValue = template.contains("{count}") ? String.valueOf(pending().size()) : null;
+        String dateValue = (request != null && template.contains("{date}")) ? date(request.createdAt()) : null;
+        java.util.regex.Matcher matcher = PLACEHOLDER.matcher(template);
+        StringBuilder sb = new StringBuilder();
+        while (matcher.find()) {
+            String key = matcher.group(1);
+            String replacement = switch (key) {
+                case "count" -> countValue;
+                case "id" -> request != null ? String.valueOf(request.id()) : matcher.group(0);
+                case "player" -> request != null ? String.valueOf(request.playerName()) : matcher.group(0);
+                case "title" -> request != null ? String.valueOf(request.plainTitle()) : matcher.group(0);
+                case "date" -> dateValue != null ? dateValue : matcher.group(0);
+                default -> matcher.group(0);
+            };
+            matcher.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(replacement == null ? "" : replacement));
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
     }
 
     private String date(long millis) {
@@ -144,16 +159,24 @@ public class TitulService {
             return;
         }
         UUID player = request.player();
-        BindingType type = accountManager.getBindingType(player);
-        String bindingId = accountManager.getBindingId(player);
-        if (type == null || bindingId == null) {
-            return;
-        }
-        ChatBot bot = bots.apply(type);
-        if (bot != null && bot.isRunning()) {
-            String template = accepted ? botMessages.titul.playerAccepted : botMessages.titul.playerRejected;
-            plugin.getServer().getScheduler().runTaskAsynchronously(plugin,
-                    () -> bot.sendNotice(bindingId, format(template, request)));
-        }
+        String template = accepted ? botMessages.titul.playerAccepted : botMessages.titul.playerRejected;
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            BindingType type = accountManager.getBindingType(player);
+            String bindingId = accountManager.getBindingId(player);
+            if (type == null || bindingId == null) {
+                return;
+            }
+            ChatBot bot = bots.apply(type);
+            if (bot == null || !bot.isRunning()) {
+                return;
+            }
+            TitulRequest formatted = type == BindingType.TELEGRAM
+                    ? new TitulRequest(request.id(), request.player(),
+                            z.caAuth.bots.telegram.TelegramTextFormatter.escapeHtml(request.playerName()),
+                            z.caAuth.bots.telegram.TelegramTextFormatter.escapeHtml(request.plainTitle()),
+                            request.createdAt())
+                    : request;
+            bot.sendNotice(bindingId, format(template, formatted));
+        });
     }
 }

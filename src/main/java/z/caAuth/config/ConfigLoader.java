@@ -34,8 +34,13 @@ public final class ConfigLoader {
                 }
                 it.withBindFile(file);
                 it.withRemoveOrphans(false);
-                it.saveDefaults();
-                it.load(true);
+                if (!file.exists() && ModuleConfigurer.supports(path)) {
+                    java.nio.file.Files.createFile(file.toPath());
+                    it.load(true);
+                } else {
+                    it.saveDefaults();
+                    it.load(true);
+                }
             });
         } catch (Exception e) {
             throw new IllegalStateException("Не удалось загрузить " + path + ": " + e.getMessage(), e);

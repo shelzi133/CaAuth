@@ -1,7 +1,7 @@
 package z.caAuth.bots;
 
 import org.bukkit.Bukkit;
-import org.bukkit.plugin.java.JavaPlugin;
+import z.caAuth.CaAuth;
 import org.telegram.telegrambots.bots.DefaultBotOptions;
 import org.telegram.telegrambots.meta.TelegramBotsApi;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
@@ -44,9 +44,9 @@ public class BotManager {
         FAILED
     }
 
-    private static final long TELEGRAM_STOP_TIMEOUT_MS = 2_000;
+    private static final long TELEGRAM_STOP_TIMEOUT_MS = 5_000;
 
-    private final JavaPlugin plugin;
+    private final CaAuth plugin;
     private final AuthConfig authConfig;
     private final MainConfig mainConfig;
     private final LoginConfirmationManager loginConfirmationManager;
@@ -72,7 +72,7 @@ public class BotManager {
     private volatile TelegramBot telegramBot;
     private volatile BotSession telegramBotSession;
 
-    public BotManager(JavaPlugin plugin, AuthConfig authConfig, LoginConfirmationManager loginConfirmationManager,
+    public BotManager(CaAuth plugin, AuthConfig authConfig, LoginConfirmationManager loginConfirmationManager,
                       TelegramBotMessages telegramBotMessages, DiscordBotMessages discordBotMessages,
                       RolesConfig rolesConfig, BindingService bindingService, PasswordService passwordService,
                       TwinkService twinkService, MainConfig mainConfig, SkinService skinService, SkinsConfig skinsConfig,
@@ -256,25 +256,32 @@ public class BotManager {
     }
 
     private boolean launchDiscord() {
+        DiscordBot bot = null;
         try {
-            DiscordBot bot = new DiscordBot(plugin, bindingService, passwordService, twinkService, discordBotMessages, rolesConfig,
+            bot = new DiscordBot(plugin, bindingService, passwordService, twinkService, discordBotMessages, rolesConfig,
                     loginConfirmationManager,
                     authConfig.bots.discord.token,
                     authConfig.bots.discord.guildId,
                     authConfig, skinService, skinsConfig, skinsBot, bankService, titulService, privateMenu,
                     reports.config().captureDiscordEvidence);
-            discordBot = bot;
             bot.start();
-            if (bot.isRunning()) bot.attachReports(reports);
-            loginConfirmationManager.registerBot(bot);
             if (!bot.isRunning()) {
                 bot.stop();
                 return false;
             }
+            discordBot = bot;
+            bot.attachReports(reports);
+            loginConfirmationManager.registerBot(bot);
             return true;
         } catch (Exception e) {
             plugin.getLogger().severe("Не удалось запустить Discord бота: " + e.getMessage());
             e.printStackTrace();
+            if (bot != null) {
+                try {
+                    bot.stop();
+                } catch (Exception ignored) {
+                }
+            }
             return false;
         }
     }
@@ -291,20 +298,38 @@ public class BotManager {
             options.setRequestConfig(requestConfig);
 
             AuthConfig.Proxy proxy = authConfig.proxy;
+            AuthConfig.Proxy activeProxy = null;
             if (BotProxy.appliesTo(proxy, BindingType.TELEGRAM)) {
-                options.setProxyHost(proxy.host);
-                options.setProxyPort(proxy.port);
-                options.setProxyType(DefaultBotOptions.ProxyType.valueOf(proxy.type.toUpperCase()));
-                BotProxy.installAuthenticator(proxy);
-                plugin.getLogger().info("Telegram бот запускается через прокси "
-                        + proxy.host + ":" + proxy.port + " (" + proxy.type + ")");
+                String rawType = proxy.type == null ? "" : proxy.type.trim().toUpperCase(java.util.Locale.ROOT);
+                DefaultBotOptions.ProxyType tgProxyType = switch (rawType) {
+                    case "SOCKS", "SOCKS5" -> DefaultBotOptions.ProxyType.SOCKS5;
+                    case "SOCKS4" -> DefaultBotOptions.ProxyType.SOCKS4;
+                    case "HTTP" -> {
+                        plugin.getLogger().warning("TelegramBots 6.9.7.1 не поддерживает HTTP-прокси для сокетов JDK; используйте proxy.type: SOCKS5. Запуск Telegram без HTTP-прокси.");
+                        yield DefaultBotOptions.ProxyType.NO_PROXY;
+                    }
+                    default -> {
+                        plugin.getLogger().warning("Неизвестный тип прокси для Telegram: '" + proxy.type + "'. Используйте SOCKS5.");
+                        yield DefaultBotOptions.ProxyType.NO_PROXY;
+                    }
+                };
+                if (tgProxyType != DefaultBotOptions.ProxyType.NO_PROXY) {
+                    options.setProxyHost(proxy.host);
+                    options.setProxyPort(proxy.port);
+                    options.setProxyType(tgProxyType);
+                    BotProxy.installAuthenticator(proxy);
+                    activeProxy = proxy;
+                    plugin.getLogger().info("Telegram бот запускается через прокси "
+                            + proxy.host + ":" + proxy.port + " (" + tgProxyType + ")");
+                }
             }
             TelegramBot bot = new TelegramBot(plugin, bindingService, passwordService, twinkService, telegramBotMessages, loginConfirmationManager,
-                    authConfig.bots.telegram.token, options, skinService, skinsConfig, skinsBot, bankService, titulService,
+                    authConfig.bots.telegram.token, options, activeProxy, skinService, skinsConfig, skinsBot, bankService, titulService,
                     privateMenu);
-            telegramBot = bot;
             TelegramBotsApi botsApi = new TelegramBotsApi(DefaultBotSession.class);
-            telegramBotSession = botsApi.registerBot(bot);
+            BotSession session = botsApi.registerBot(bot);
+            telegramBot = bot;
+            telegramBotSession = session;
             bot.start();
             loginConfirmationManager.registerBot(bot);
             return true;
@@ -323,6 +348,7 @@ public class BotManager {
 
     private void stopDiscord() {
         DiscordBot bot = discordBot;
+        discordBot = null;
         if (bot == null) {
             return;
         }
@@ -336,6 +362,7 @@ public class BotManager {
 
     private void stopTelegram() {
         TelegramBot bot = telegramBot;
+        telegramBot = null;
         if (bot != null) {
             try {
                 bot.stop();
@@ -355,6 +382,7 @@ public class BotManager {
                 Thread.currentThread().interrupt();
             }
             if (stopper.isAlive()) {
+                stopper.interrupt();
                 plugin.getLogger().warning("Telegram сессия не остановилась за "
                         + TELEGRAM_STOP_TIMEOUT_MS + " мс, остановка продолжится в фоне.");
             }
@@ -372,10 +400,10 @@ public class BotManager {
     }
 
     public void checkBotConfiguration() {
-        if (authConfig.bots.discord.enabled && authConfig.bots.discord.token.isEmpty()) {
+        if (authConfig.bots.discord.enabled && (authConfig.bots.discord.token == null || authConfig.bots.discord.token.isBlank())) {
             plugin.getLogger().warning("Discord бот включен, но токен не настроен! Установите токен в config.yml");
         }
-        if (authConfig.bots.telegram.enabled && authConfig.bots.telegram.token.isEmpty()) {
+        if (authConfig.bots.telegram.enabled && (authConfig.bots.telegram.token == null || authConfig.bots.telegram.token.isBlank())) {
             plugin.getLogger().warning("Telegram бот включен, но токен не настроен! Установите токен в config.yml");
         }
     }
@@ -394,6 +422,14 @@ public class BotManager {
 
     public ChatBot getBot(BindingType type) {
         return type == BindingType.DISCORD ? discordBot : telegramBot;
+    }
+
+    public void sendBanNotice(BindingType type, String id, String text) {
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            ChatBot bot = getBot(type);
+            if (bot != null && bot.isRunning()) bot.sendBanNotice(id, text);
+            else plugin.getLogger().warning("Бот " + type + " недоступен для уведомления о бане");
+        });
     }
 
     public DiscordBot getDiscordBot() {

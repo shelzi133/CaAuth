@@ -53,6 +53,7 @@ public class TwinkService {
     private final AuthConfig authConfig;
     private final CodeAttemptLimiter attemptLimiter;
     private final SecureRandom random = new SecureRandom();
+    private final Object inviteLock = new Object();
 
     public TwinkService(AccountManager accountManager, BindingService bindingService, VelocityClient velocityClient,
                         MainConfig mainConfig, AuthConfig authConfig, CodeAttemptLimiter attemptLimiter) {
@@ -143,12 +144,25 @@ public class TwinkService {
                 return new InviteResult(InviteStatus.NOT_SEEN, name, null, 0);
             }
             String realName = lookup.realName();
-            if (accountManager.isNameBound(realName) || accountManager.isAccountBound(offlineUuid(realName))) {
-                return new InviteResult(InviteStatus.ALREADY_BOUND, realName, null, 0);
+            synchronized (inviteLock) {
+                UUID currentOwner = bindingService.getPlayerByBinding(type, bindingId);
+                if (currentOwner == null || !currentOwner.equals(owner)) {
+                    return new InviteResult(InviteStatus.NOT_BOUND, realName, null, 0);
+                }
+                if (accountManager.isNameBound(realName) || accountManager.isAccountBound(offlineUuid(realName))) {
+                    return new InviteResult(InviteStatus.ALREADY_BOUND, realName, null, 0);
+                }
+                Invite currentInvite = accountManager.findInvite(realName);
+                if (currentInvite != null && !currentInvite.owner().equals(owner)) {
+                    return new InviteResult(InviteStatus.ALREADY_PENDING, realName, null, 0);
+                }
+                if (currentInvite == null && slots(type, bindingId).free() == 0) {
+                    return new InviteResult(InviteStatus.LIMIT_REACHED, realName, null, 0);
+                }
+                String code = generateCode();
+                accountManager.createInvite(realName, owner, code);
+                return new InviteResult(InviteStatus.CREATED, realName, code, lifetimeMinutes());
             }
-            String code = generateCode();
-            accountManager.createInvite(realName, owner, code);
-            return new InviteResult(InviteStatus.CREATED, realName, code, lifetimeMinutes());
         });
     }
 
@@ -165,15 +179,13 @@ public class TwinkService {
             return new RedeemResult(RedeemStatus.INVALID, 0);
         }
 
-        BindingType type = accountManager.getBindingType(invite.owner());
-        String bindingId = accountManager.getBindingId(invite.owner());
-        if (type == null || bindingId == null || accountManager.isTwink(invite.owner())) {
-            accountManager.deleteInvite(twinkName);
+        try {
+            if (!accountManager.bindTwinkIfValid(twinkUUID, invite.owner(), twinkName)) {
+                return new RedeemResult(RedeemStatus.ERROR, 0);
+            }
+        } catch (z.caAuth.account.AccountRepository.DatabaseUnavailableException e) {
             return new RedeemResult(RedeemStatus.ERROR, 0);
         }
-
-        accountManager.bindTwink(twinkUUID, invite.owner(), type, bindingId, twinkName);
-        accountManager.deleteInvite(twinkName);
         attemptLimiter.reset(limiterKey);
         return new RedeemResult(RedeemStatus.BOUND, 0);
     }

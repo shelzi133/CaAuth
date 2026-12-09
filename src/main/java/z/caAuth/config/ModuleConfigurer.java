@@ -123,6 +123,22 @@ public final class ModuleConfigurer extends YamlBukkitConfigurer {
             migrateStreamSettings(folder);
             saveMigrationFile(marker, "7");
         }
+        if (version < 8) {
+            migrateAppealUrls(folder);
+            saveMigrationFile(marker, "8");
+        }
+    }
+
+    private static void migrateAppealUrls(Path folder) throws Exception {
+        Path file = folder.resolve("module/flectonepulse/fp-config.yml");
+        YamlConfiguration config = read(file);
+        String oldUrl = config.getString("appeal-url");
+        if (oldUrl == null) return;
+        for (String key : List.of("discord-appeal-url", "telegram-appeal-url")) {
+            if (!config.contains(key)) config.set(key, oldUrl);
+        }
+        config.set("appeal-url", null);
+        saveMigrationFile(file, config.saveToString());
     }
 
     private static void migrateStreamSettings(Path folder) throws Exception {

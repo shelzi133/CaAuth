@@ -54,14 +54,38 @@ public final class BotProxy {
     }
 
     public static void installAuthenticator(AuthConfig.Proxy config) {
-        if (!hasCredentials(config)) {
+        if (config == null || !config.enabled || !hasCredentials(config)) {
+            Authenticator.setDefault(null);
             return;
         }
+        final String proxyHost = config.host == null ? "" : config.host.trim();
+        final int proxyPort = config.port;
         final String user = config.username;
         final char[] pass = (config.password == null ? "" : config.password).toCharArray();
         Authenticator.setDefault(new Authenticator() {
             @Override
             protected PasswordAuthentication getPasswordAuthentication() {
+                String protocol = getRequestingProtocol();
+                boolean isProxyAuth = getRequestorType() == RequestorType.PROXY
+                        || "SOCKS5".equalsIgnoreCase(protocol)
+                        || "SOCKS".equalsIgnoreCase(protocol)
+                        || "SOCKS4".equalsIgnoreCase(protocol);
+                if (!isProxyAuth) {
+                    return null;
+                }
+                String reqHost = getRequestingHost();
+                int reqPort = getRequestingPort();
+                boolean hostMatches = reqHost != null && reqHost.equalsIgnoreCase(proxyHost);
+                if (!hostMatches && getRequestingSite() != null) {
+                    hostMatches = proxyHost.equalsIgnoreCase(getRequestingSite().getHostAddress())
+                            || proxyHost.equalsIgnoreCase(getRequestingSite().getHostName());
+                }
+                if (!hostMatches) {
+                    return null;
+                }
+                if (reqPort > 0 && proxyPort > 0 && reqPort != proxyPort) {
+                    return null;
+                }
                 return new PasswordAuthentication(user, pass);
             }
         });
@@ -72,9 +96,14 @@ public final class BotProxy {
         if (isHttp(config) && hasCredentials(config)) {
             final String credential = Credentials.basic(config.username,
                     config.password == null ? "" : config.password);
-            builder.proxyAuthenticator((route, response) -> response.request().newBuilder()
-                    .header("Proxy-Authorization", credential)
-                    .build());
+            builder.proxyAuthenticator((route, response) -> {
+                if (response.request().header("Proxy-Authorization") != null) {
+                    return null;
+                }
+                return response.request().newBuilder()
+                        .header("Proxy-Authorization", credential)
+                        .build();
+            });
         }
         return builder;
     }
@@ -98,35 +127,62 @@ public final class BotProxy {
                 @Override
                 public Socket createSocket(String host, int port) throws IOException {
                     Socket socket = new Socket(proxy);
-                    socket.connect(new InetSocketAddress(host, port));
-                    return socket;
+                    try {
+                        socket.connect(new InetSocketAddress(host, port));
+                        return socket;
+                    } catch (IOException | RuntimeException e) {
+                        closeQuietly(socket);
+                        throw e;
+                    }
                 }
 
                 @Override
                 public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
                     Socket socket = new Socket(proxy);
-                    socket.bind(new InetSocketAddress(localHost, localPort));
-                    socket.connect(new InetSocketAddress(host, port));
-                    return socket;
+                    try {
+                        socket.bind(new InetSocketAddress(localHost, localPort));
+                        socket.connect(new InetSocketAddress(host, port));
+                        return socket;
+                    } catch (IOException | RuntimeException e) {
+                        closeQuietly(socket);
+                        throw e;
+                    }
                 }
 
                 @Override
                 public Socket createSocket(InetAddress host, int port) throws IOException {
                     Socket socket = new Socket(proxy);
-                    socket.connect(new InetSocketAddress(host, port));
-                    return socket;
+                    try {
+                        socket.connect(new InetSocketAddress(host, port));
+                        return socket;
+                    } catch (IOException | RuntimeException e) {
+                        closeQuietly(socket);
+                        throw e;
+                    }
                 }
 
                 @Override
                 public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
                     Socket socket = new Socket(proxy);
-                    socket.bind(new InetSocketAddress(localAddress, localPort));
-                    socket.connect(new InetSocketAddress(address, port));
-                    return socket;
+                    try {
+                        socket.bind(new InetSocketAddress(localAddress, localPort));
+                        socket.connect(new InetSocketAddress(address, port));
+                        return socket;
+                    } catch (IOException | RuntimeException e) {
+                        closeQuietly(socket);
+                        throw e;
+                    }
                 }
             });
             factory.setSSLSocketFactory(new SocksSslSocketFactory(proxy, (SSLSocketFactory) SSLSocketFactory.getDefault()));
         }
         return factory;
+    }
+
+    private static void closeQuietly(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+        }
     }
 }

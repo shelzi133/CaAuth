@@ -93,7 +93,7 @@ public class MainConfig extends OkaeriConfig {
     }
 
     public static class FlectonePulse extends OkaeriConfig {
-        @Comment("Уведомления FlectonePulse в Discord и синхронизация мутов. Настройки в module/flectonepulse")
+        @Comment("Наказания FlectonePulse, уведомления Discord/Telegram и стримы. Настройки в module/flectonepulse")
         public boolean enabled = false;
     }
 
@@ -116,6 +116,12 @@ public class MainConfig extends OkaeriConfig {
         @Comment("Адрес, на котором API принимает запросы от Velocity")
         public String host = "127.0.0.1";
         public int port = 25599;
+        @Comment("Включить HTTPS (TLS) для API Velocity")
+        public boolean useTls = false;
+        @Comment("Путь к PKCS12/JKS хранилищу сертификата (требуется при use-tls: true)")
+        public String keystorePath = "";
+        @Comment("Пароль от хранилища сертификата")
+        public String keystorePassword = "";
         @Comment("Секретный ключ, такой же должен быть в config.yml плагина CaAuthVelocity")
         public String secret = UUID.randomUUID().toString();
         @Comment("Входящий API плагина CaAuthVelocity: кик игрока при отвязке и смена пароля в tiAuth. Должен совпадать с inbound в его config.yml")
@@ -127,8 +133,10 @@ public class MainConfig extends OkaeriConfig {
     public static class ProxyApi extends OkaeriConfig {
         public String host = "127.0.0.1";
         public int port = 25600;
+        @Comment("Использовать HTTPS (TLS) при подключении к входящему API Velocity")
+        public boolean useTls = false;
         @Comment("Сколько секунд ждать ответ Velocity")
-        public int timeoutSeconds = 10;
+        public int timeoutSeconds = 15;
     }
 
 }

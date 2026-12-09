@@ -15,6 +15,7 @@ account-bound:
   account-bound-success-discord: Твой аккаунт успешно привязан через Дискордик!
   account-bound-success-telegram: Твой аккаунт успешно привязан через Телеграм!
 binding:
+  twink-suggestion: 'С этого IP уже привязан аккаунт. Если он ваш, можете добавить новый ник как твинк или продолжить обычную привязку.'
   instructions: 'Для привязки аккаунта:'
   discord: '-> Дс: зайдите на сервер Дискорд и напишите боту в Личку'
   telegram: '-> Телега: напишите боту в тг. Юз'
@@ -55,6 +56,8 @@ database:
   ambiguous-player: 'Найдено несколько аккаунтов с таким ником'
   error: 'Ошибка операции с базой: {error}'
 caauth-info:
+  main-account: 'Твинк: Основной'
+  twink-account: 'Твинк: Твинк ({owner})'
   title: 'Информация об игроке: {player}'
   separator: '------------------------------------------'
   uuid: 'UUID: {uuid}'

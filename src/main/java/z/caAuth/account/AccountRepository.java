@@ -21,7 +21,8 @@ public class AccountRepository {
     private final File dbFile;
     private final MainConfig.Database database;
     private final boolean mysql;
-    private static final List<String> TABLES = List.of("accounts", "activerole", "twink_invites", "skin_profiles");
+    private static final String LINKED_BANS = "linked_bans";
+    private static final List<String> TABLES = List.of("accounts", "activerole", "twink_invites", "skin_profiles", LINKED_BANS);
     private final Logger logger;
     private final SecureRandom random = new SecureRandom();
     private Connection connection;
@@ -59,6 +60,15 @@ public class AccountRepository {
     }
 
     private synchronized void createTables() throws SQLException {
+        try (Statement stmt = getConnection().createStatement()) {
+            stmt.execute("""
+                    CREATE TABLE IF NOT EXISTS linked_bans (
+                        ban_id INTEGER NOT NULL, issued_at BIGINT NOT NULL, player_uuid VARCHAR(36) NOT NULL,
+                        source_id INTEGER NOT NULL, source_uuid VARCHAR(36) NOT NULL, source_name VARCHAR(191) NOT NULL,
+                        moderator_name VARCHAR(191), expires_at BIGINT NOT NULL, PRIMARY KEY (ban_id, issued_at)
+                    )
+                    """);
+        }
         if (mysql) {
             try (Statement stmt = getConnection().createStatement()) {
                 for (String definition : List.of(
@@ -134,6 +144,11 @@ public class AccountRepository {
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_binding_id ON accounts(binding_id)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_binding_type ON accounts(binding_type)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_owner_uuid ON accounts(owner_uuid)");
+            try {
+                stmt.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_main_binding ON accounts(binding_type, binding_id) WHERE bound = 1 AND owner_uuid IS NULL");
+            } catch (SQLException e) {
+                logger.warning("Не удалось создать уникальный индекс привязок (возможно, в базе уже есть дубликаты): " + e.getMessage());
+            }
         }
     }
 
@@ -144,8 +159,29 @@ public class AccountRepository {
         }
     }
 
+    public static final class DatabaseUnavailableException extends RuntimeException {
+        public DatabaseUnavailableException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     private Connection getConnection() throws SQLException {
-        if (connection == null || connection.isClosed()) {
+        if (connection != null) {
+            boolean valid;
+            try {
+                valid = !connection.isClosed() && (!mysql || connection.isValid(2));
+            } catch (SQLException e) {
+                valid = false;
+            }
+            if (!valid) {
+                try {
+                    connection.close();
+                } catch (SQLException ignored) {
+                }
+                connection = null;
+            }
+        }
+        if (connection == null) {
             if (mysql) {
                 if (!database.url.startsWith("jdbc:mysql://")) throw new SQLException("Ожидается URL jdbc:mysql://");
                 try {
@@ -161,6 +197,16 @@ public class AccountRepository {
         return connection;
     }
 
+    private void resetConnectionQuietly() {
+        if (connection != null) {
+            try {
+                connection.close();
+            } catch (SQLException ignored) {
+            }
+            connection = null;
+        }
+    }
+
     private String dialect(String sql) {
         if (!mysql) return sql;
         return sql.replace("strftime('%s', 'now')", "UNIX_TIMESTAMP()")
@@ -170,40 +216,66 @@ public class AccountRepository {
                 .replaceAll("excluded\\.([a-z_]+)", "VALUES($1)");
     }
 
-    private synchronized <T> T queryOne(String sql, Binder binder, RowMapper<T> mapper, T fallback, String error) {
-        try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
-            binder.bind(pstmt);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                return rs.next() ? mapper.map(rs) : fallback;
+    private synchronized <T> T queryOneStrict(String sql, Binder binder, RowMapper<T> mapper, T fallback, String error) {
+        SQLException last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
+                binder.bind(pstmt);
+                try (ResultSet rs = pstmt.executeQuery()) {
+                    return rs.next() ? mapper.map(rs) : fallback;
+                }
+            } catch (SQLException e) {
+                last = e;
+                resetConnectionQuietly();
             }
-        } catch (SQLException e) {
-            logger.log(Level.WARNING, error, e);
+        }
+        logger.log(Level.WARNING, error, last);
+        throw new DatabaseUnavailableException(error, last);
+    }
+
+    private synchronized <T> T queryOne(String sql, Binder binder, RowMapper<T> mapper, T fallback, String error) {
+        try {
+            return queryOneStrict(sql, binder, mapper, fallback, error);
+        } catch (DatabaseUnavailableException e) {
             return fallback;
         }
     }
 
     private synchronized <T> List<T> queryList(String sql, Binder binder, RowMapper<T> mapper, String error) {
-        List<T> result = new ArrayList<>();
-        try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
-            binder.bind(pstmt);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    result.add(mapper.map(rs));
+        SQLException last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            List<T> result = new ArrayList<>();
+            try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
+                binder.bind(pstmt);
+                try (ResultSet rs = pstmt.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(mapper.map(rs));
+                    }
                 }
+                return result;
+            } catch (SQLException e) {
+                last = e;
+                resetConnectionQuietly();
             }
-        } catch (SQLException e) {
-            logger.log(Level.WARNING, error, e);
         }
-        return result;
+        logger.log(Level.WARNING, error, last);
+        return new ArrayList<>();
     }
 
-    private synchronized void update(String sql, Binder binder, String error) {
-        try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
-            binder.bind(pstmt);
-            pstmt.executeUpdate();
-        } catch (SQLException e) {
-            logger.log(Level.WARNING, error, e);
+    private synchronized boolean update(String sql, Binder binder, String error) {
+        SQLException last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try (PreparedStatement pstmt = getConnection().prepareStatement(dialect(sql))) {
+                binder.bind(pstmt);
+                pstmt.executeUpdate();
+                return true;
+            } catch (SQLException e) {
+                last = e;
+                resetConnectionQuietly();
+            }
         }
+        logger.log(Level.WARNING, error, last);
+        return false;
     }
 
     private static Binder uuid(UUID playerUUID) {
@@ -220,16 +292,30 @@ public class AccountRepository {
                 "Ошибка при проверке привязки");
     }
 
+    public boolean isBoundStrict(UUID playerUUID) {
+        return queryOneStrict("SELECT bound FROM accounts WHERE player_uuid = ?",
+                uuid(playerUUID), rs -> rs.getInt("bound") == 1, false,
+                "Ошибка при проверке привязки");
+    }
+
     public boolean isActiveRole(UUID playerUUID) {
+        return getOverriddenState(playerUUID) == 1;
+    }
+
+    public int getOverriddenState(UUID playerUUID) {
         return queryOne("SELECT overridden FROM activerole WHERE player_uuid = ?",
-                uuid(playerUUID), rs -> rs.getInt("overridden") == 1, false,
+                uuid(playerUUID), rs -> rs.getInt("overridden"), 0,
                 "Ошибка при проверке overridden активной роли");
     }
 
     public void setOverridden(UUID playerUUID, boolean overridden) {
+        setOverriddenState(playerUUID, overridden ? 1 : 0);
+    }
+
+    public void setOverriddenState(UUID playerUUID, int state) {
         update("INSERT OR REPLACE INTO activerole (player_uuid, overridden) VALUES (?, ?)", pstmt -> {
             pstmt.setString(1, playerUUID.toString());
-            pstmt.setBoolean(2, overridden);
+            pstmt.setInt(2, state);
         }, "Ошибка при записи overridden активной роли");
     }
 
@@ -331,12 +417,77 @@ public class AccountRepository {
                 player_name = COALESCE(excluded.player_name, accounts.player_name),
                 updated_at = excluded.updated_at
         """;
-        update(sql, pstmt -> {
+        boolean saved = update(sql, pstmt -> {
             pstmt.setString(1, playerUUID.toString());
             pstmt.setString(2, finalCode);
             pstmt.setString(3, playerName);
         }, "Ошибка при генерации кода верификации");
-        return code;
+        return saved ? code : null;
+    }
+
+    public synchronized boolean bindIfFree(UUID playerUUID, String bindingType, String bindingId) {
+        UUID existing = queryOneStrict(
+                "SELECT player_uuid FROM accounts WHERE binding_type = ? AND binding_id = ? AND bound = 1 AND owner_uuid IS NULL LIMIT 1",
+                pstmt -> {
+                    pstmt.setString(1, bindingType);
+                    pstmt.setString(2, bindingId);
+                }, AccountRepository::readUuid, null, "Ошибка при проверке привязки по ID " + bindingType);
+        if (existing != null && !existing.equals(playerUUID)) {
+            return false;
+        }
+        String sql = """
+            INSERT INTO accounts (player_uuid, bound, binding_type, binding_id, pending_code, owner_uuid, updated_at)
+            VALUES (?, 1, ?, ?, NULL, NULL, strftime('%s', 'now'))
+            ON CONFLICT(player_uuid) DO UPDATE SET
+                bound = 1,
+                binding_type = excluded.binding_type,
+                binding_id = excluded.binding_id,
+                pending_code = NULL,
+                owner_uuid = NULL,
+                updated_at = excluded.updated_at
+        """;
+        return update(sql, pstmt -> {
+            pstmt.setString(1, playerUUID.toString());
+            pstmt.setString(2, bindingType);
+            pstmt.setString(3, bindingId);
+        }, "Ошибка при привязке аккаунта");
+    }
+
+    public synchronized boolean bindTwinkIfValid(UUID twinkUUID, UUID ownerUUID, String twinkName) {
+        if (isBoundStrict(twinkUUID)) {
+            return false;
+        }
+        if (!isBoundStrict(ownerUUID) || getOwner(ownerUUID) != null) {
+            return false;
+        }
+        String bindingType = getBindingType(ownerUUID);
+        String bindingId = getBindingId(ownerUUID);
+        if (bindingType == null || bindingId == null) {
+            return false;
+        }
+        bindTwink(twinkUUID, ownerUUID, bindingType, bindingId, twinkName);
+        deleteInvite(twinkName.toLowerCase(java.util.Locale.ROOT));
+        return true;
+    }
+
+    public synchronized List<TwinkRow> unbindWithTwinks(UUID playerUUID) {
+        List<TwinkRow> twinks = getOwner(playerUUID) != null ? List.of() : getTwinks(playerUUID);
+        unbind(playerUUID);
+        deleteTwinks(playerUUID);
+        deleteInvites(playerUUID);
+        return twinks;
+    }
+
+    public void updatePlayerNameIfPresent(UUID playerUUID, String playerName) {
+        if (playerName == null || playerName.isBlank()) {
+            return;
+        }
+        update("UPDATE accounts SET player_name = ?, updated_at = strftime('%s', 'now') WHERE player_uuid = ? AND (player_name IS NULL OR player_name <> ?)",
+                pstmt -> {
+                    pstmt.setString(1, playerName);
+                    pstmt.setString(2, playerUUID.toString());
+                    pstmt.setString(3, playerName);
+                }, "Ошибка при обновлении ника игрока");
     }
 
     public synchronized UUID consumePendingCode(String code, long notBeforeEpochSeconds) {
@@ -387,6 +538,15 @@ public class AccountRepository {
             pstmt.setLong(1, epochSeconds);
             pstmt.setString(2, playerUUID.toString());
         }, "Ошибка при сохранении времени подтверждения входа");
+    }
+
+    public boolean hasOtherBoundAccountAtIp(UUID uuid, String ip) {
+        if (ip == null || ip.isBlank()) return false;
+        return queryOne("SELECT 1 FROM accounts WHERE bound = 1 AND last_confirmed_ip = ? AND player_uuid <> ? LIMIT 1",
+                statement -> {
+                    statement.setString(1, ip);
+                    statement.setString(2, uuid.toString());
+                }, row -> true, false, "Ошибка при поиске аккаунта по IP");
     }
 
     public String getLastConfirmedIp(UUID playerUUID) {
@@ -445,6 +605,63 @@ public class AccountRepository {
         return queryOne("SELECT owner_uuid FROM accounts WHERE player_uuid = ? AND owner_uuid IS NOT NULL",
                 uuid(playerUUID), rs -> UUID.fromString(rs.getString("owner_uuid")), null,
                 "Ошибка при получении владельца твинка");
+    }
+
+    public record LinkedBan(int id, long date, UUID player, int sourceId, UUID source, String name,
+                            String moderator, long expires) {}
+
+    public void saveLinkedBan(LinkedBan ban) {
+        boolean saved = update("INSERT OR REPLACE INTO linked_bans (ban_id, issued_at, player_uuid, source_id, source_uuid, source_name, moderator_name, expires_at) VALUES (?,?,?,?,?,?,?,?)", stmt -> {
+            stmt.setInt(1, ban.id());
+            stmt.setLong(2, ban.date());
+            stmt.setString(3, ban.player().toString());
+            stmt.setInt(4, ban.sourceId());
+            stmt.setString(5, ban.source().toString());
+            stmt.setString(6, ban.name());
+            stmt.setString(7, ban.moderator());
+            stmt.setLong(8, ban.expires());
+        }, "Ошибка при сохранении связи банов FlectonePulse");
+        if (!saved) throw new IllegalStateException("Не удалось сохранить связь бана " + ban.id());
+    }
+
+    public LinkedBan linkedBan(int id, long date) {
+        return queryOne("SELECT * FROM linked_bans WHERE ban_id=? AND issued_at=?", stmt -> {
+            stmt.setInt(1, id);
+            stmt.setLong(2, date);
+        }, AccountRepository::readLinkedBan, null, "Ошибка при поиске связанного бана");
+    }
+
+    public List<LinkedBan> bansFrom(UUID source) {
+        return queryList("SELECT * FROM linked_bans WHERE source_uuid=? AND ban_id<>source_id",
+                uuid(source), AccountRepository::readLinkedBan, "Ошибка при поиске банов твинков");
+    }
+
+    public List<LinkedBan> bansRelatedTo(UUID playerOrSource) {
+        return queryList(
+                "SELECT * FROM linked_bans WHERE source_uuid=? OR source_id IN (SELECT source_id FROM linked_bans WHERE player_uuid=?)",
+                stmt -> {
+                    stmt.setString(1, playerOrSource.toString());
+                    stmt.setString(2, playerOrSource.toString());
+                }, AccountRepository::readLinkedBan, "Ошибка при поиске связанных банов");
+    }
+
+    public void deleteLinkedBansForPlayer(UUID playerUUID) {
+        update("DELETE FROM linked_bans WHERE player_uuid=? OR source_uuid=?",
+                stmt -> {
+                    stmt.setString(1, playerUUID.toString());
+                    stmt.setString(2, playerUUID.toString());
+                }, "Ошибка при удалении связанных банов");
+    }
+
+    public void pruneExpiredBans() {
+        update("DELETE FROM linked_bans WHERE expires_at<>-1 AND expires_at<=?",
+                stmt -> stmt.setLong(1, System.currentTimeMillis()), "Ошибка при очистке истекших банов");
+    }
+
+    private static LinkedBan readLinkedBan(ResultSet rs) throws SQLException {
+        return new LinkedBan(rs.getInt("ban_id"), rs.getLong("issued_at"), readUuid(rs), rs.getInt("source_id"),
+                UUID.fromString(rs.getString("source_uuid")), rs.getString("source_name"),
+                rs.getString("moderator_name"), rs.getLong("expires_at"));
     }
 
     public List<TwinkRow> getTwinks(UUID ownerUUID) {
@@ -633,6 +850,17 @@ public class AccountRepository {
             target.setAutoCommit(false);
             try {
                 for (String table : TABLES) {
+                    if (table.equals(LINKED_BANS)) {
+                        try (ResultSet tables = source.getMetaData().getTables(source.getCatalog(), null, table, null)) {
+                            if (!tables.next()) {
+                                // Backups from before linked bans were introduced have no ban metadata.
+                                if (replaceAll) try (Statement clear = target.createStatement()) {
+                                    clear.executeUpdate("DELETE FROM linked_bans");
+                                }
+                                continue;
+                            }
+                        }
+                    }
                     try (Statement statement = source.createStatement();
                          ResultSet rows = statement.executeQuery("SELECT * FROM " + table);
                          Statement destination = target.createStatement();
@@ -655,26 +883,69 @@ public class AccountRepository {
                     }
                 }
                 target.commit();
+            } catch (SQLException | RuntimeException e) {
+                rollbackQuietly(target);
+                throw e;
             } finally {
-                target.rollback();
-                target.setAutoCommit(true);
+                restoreAutoCommit(target);
             }
+        } catch (SQLException | RuntimeException e) {
+            rollbackQuietly(source);
+            throw e;
         } finally {
-            source.rollback();
-            source.setAutoCommit(true);
+            restoreAutoCommit(source);
         }
     }
 
-    public synchronized void deletePlayer(String name) throws SQLException {
+    private static void rollbackQuietly(Connection conn) {
+        try {
+            if (conn != null && !conn.isClosed()) {
+                conn.rollback();
+            }
+        } catch (SQLException ignored) {
+        }
+    }
+
+    private static void restoreAutoCommit(Connection conn) {
+        try {
+            if (conn != null && !conn.isClosed()) {
+                conn.setAutoCommit(true);
+            }
+        } catch (SQLException ignored) {
+        }
+    }
+
+    public record DeletedPlayerInfo(UUID uuid, String name, String discordId, List<TwinkRow> twinks) {
+    }
+
+    public synchronized DeletedPlayerInfo deletePlayer(String name) throws SQLException {
         Connection db = getConnection();
         db.setAutoCommit(false);
-        try (PreparedStatement lookup = db.prepareStatement("SELECT player_uuid FROM accounts WHERE LOWER(player_name)=LOWER(?)")) {
+        try (PreparedStatement lookup = db.prepareStatement("SELECT player_uuid, player_name, binding_type, binding_id, owner_uuid FROM accounts WHERE LOWER(player_name)=LOWER(?)")) {
             lookup.setString(1, name);
             String id;
+            String storedName;
+            String discordId = null;
             try (ResultSet rows = lookup.executeQuery()) {
                 if (!rows.next()) throw new DatabaseCommandException(DatabaseFailure.PLAYER_MISSING);
-                id = rows.getString(1);
+                id = rows.getString("player_uuid");
+                storedName = rows.getString("player_name");
+                String bType = rows.getString("binding_type");
+                String bId = rows.getString("binding_id");
+                String owner = rows.getString("owner_uuid");
+                if (owner == null && "discord".equalsIgnoreCase(bType) && bId != null && !bId.isBlank()) {
+                    discordId = bId;
+                }
                 if (rows.next()) throw new DatabaseCommandException(DatabaseFailure.AMBIGUOUS_PLAYER);
+            }
+            List<TwinkRow> twinks = new ArrayList<>();
+            try (PreparedStatement twinkQuery = db.prepareStatement("SELECT player_uuid, player_name FROM accounts WHERE owner_uuid=?")) {
+                twinkQuery.setString(1, id);
+                try (ResultSet rs = twinkQuery.executeQuery()) {
+                    while (rs.next()) {
+                        twinks.add(new TwinkRow(UUID.fromString(rs.getString("player_uuid")), rs.getString("player_name")));
+                    }
+                }
             }
             try (PreparedStatement account = db.prepareStatement("DELETE FROM accounts WHERE player_uuid=?")) {
                 account.setString(1, id);
@@ -682,9 +953,13 @@ public class AccountRepository {
             }
             for (String sql : List.of("DELETE FROM skin_profiles WHERE player_uuid=?", "DELETE FROM activerole WHERE player_uuid=?",
                     "DELETE FROM twink_invites WHERE owner_uuid=?",
-                    "UPDATE accounts SET owner_uuid=NULL, bound=0, binding_id=NULL, binding_type=NULL WHERE owner_uuid=?")) {
+                    "DELETE FROM linked_bans WHERE player_uuid=? OR source_uuid=?",
+                    "UPDATE accounts SET owner_uuid=NULL, bound=0, binding_id=NULL, binding_type=NULL, last_confirmed_ip=NULL, last_confirmed_at=0, pending_code=NULL, pending_code_created_at=0 WHERE owner_uuid=?")) {
                 try (PreparedStatement delete = db.prepareStatement(sql)) {
                     delete.setString(1, id);
+                    if (sql.contains("source_uuid=?")) {
+                        delete.setString(2, id);
+                    }
                     delete.executeUpdate();
                 }
             }
@@ -694,9 +969,12 @@ public class AccountRepository {
                 invites.executeUpdate();
             }
             db.commit();
+            return new DeletedPlayerInfo(UUID.fromString(id), storedName != null ? storedName : name, discordId, twinks);
+        } catch (SQLException | RuntimeException e) {
+            rollbackQuietly(db);
+            throw e;
         } finally {
-            db.rollback();
-            db.setAutoCommit(true);
+            restoreAutoCommit(db);
         }
     }
 

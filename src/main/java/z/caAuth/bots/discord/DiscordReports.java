@@ -48,8 +48,11 @@ public final class DiscordReports implements ReportTransport {
         String name = channelName(service.format("ticketName",report,java.util.Map.of()),report.id());
         var action = guild.createTextChannel(name)
                 .addRolePermissionOverride(guild.getIdLong(), null, EnumSet.of(Permission.VIEW_CHANNEL))
-                .addMemberPermissionOverride(jda.getSelfUser().getIdLong(), EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_SEND, Permission.MESSAGE_HISTORY, Permission.MANAGE_CHANNEL, Permission.MESSAGE_ATTACH_FILES), null)
-                .addMemberPermissionOverride(Long.parseLong(report.reporterId()), EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_SEND, Permission.MESSAGE_HISTORY, Permission.MESSAGE_ATTACH_FILES), null);
+                .addMemberPermissionOverride(jda.getSelfUser().getIdLong(), EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_SEND, Permission.MESSAGE_HISTORY, Permission.MANAGE_CHANNEL, Permission.MESSAGE_ATTACH_FILES), null);
+        long reporterId = Long.parseLong(report.reporterId());
+        if (isGuildMember(guild, reporterId)) {
+            action = action.addMemberPermissionOverride(reporterId, EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_SEND, Permission.MESSAGE_HISTORY, Permission.MESSAGE_ATTACH_FILES), null);
+        }
         String categoryId = service.config().discordCategoryId.trim();
         if (!categoryId.isEmpty()) {
             var category = guild.getCategoryById(categoryId);
@@ -58,7 +61,10 @@ public final class DiscordReports implements ReportTransport {
         }
         for (String admin : admins) {
             try {
-                action = action.addMemberPermissionOverride(Long.parseLong(admin), EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_SEND, Permission.MESSAGE_HISTORY, Permission.MESSAGE_ATTACH_FILES), null);
+                long adminId = Long.parseLong(admin);
+                if (isGuildMember(guild, adminId)) {
+                    action = action.addMemberPermissionOverride(adminId, EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_SEND, Permission.MESSAGE_HISTORY, Permission.MESSAGE_ATTACH_FILES), null);
+                }
             } catch (NumberFormatException ignored) {
             }
         }
@@ -85,25 +91,66 @@ public final class DiscordReports implements ReportTransport {
         if (ticket != null) ticket.delete().complete();
     }
 
+    private static boolean isGuildMember(Guild guild, long userId) {
+        if (guild.getMemberById(userId) != null) {
+            return true;
+        }
+        try {
+            return guild.retrieveMemberById(userId).complete() != null;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     public static net.dv8tion.jda.api.entities.MessageEmbed embed(View view,z.caAuth.config.ReportsConfig config) {
-        String color=view.text().startsWith("✅")?config.discordSuccessColor:view.text().startsWith("❌")?config.discordErrorColor:config.discordInfoColor;
-        return new net.dv8tion.jda.api.EmbedBuilder().setColor(java.awt.Color.decode(color)).setDescription(view.text()).build();
+        String text = view.text() == null ? "" : view.text();
+        String color=text.startsWith("✅")?config.discordSuccessColor:text.startsWith("❌")?config.discordErrorColor:config.discordInfoColor;
+        java.awt.Color decoded;
+        try {
+            decoded = java.awt.Color.decode(color);
+        } catch (Exception e) {
+            decoded = new java.awt.Color(0x5865F2);
+        }
+        if (text.length() > net.dv8tion.jda.api.entities.MessageEmbed.DESCRIPTION_MAX_LENGTH) {
+            text = text.substring(0, net.dv8tion.jda.api.entities.MessageEmbed.DESCRIPTION_MAX_LENGTH - 1) + "…";
+        }
+        return new net.dv8tion.jda.api.EmbedBuilder().setColor(decoded).setDescription(text).build();
     }
 
     public static List<ActionRow> rows(View view,z.caAuth.config.ReportsConfig config) {
         List<Choice> choices=view.choices();
-        int perRow=config.buttonsPerRow(view.stage(),z.caAuth.account.BindingType.DISCORD);
+        int configured = config.buttonsPerRow(view.stage(), z.caAuth.account.BindingType.DISCORD);
+        int minPerRow = (choices.size() + 4) / 5;
+        int perRow = Math.max(1, Math.min(5, Math.max(configured, minPerRow)));
         List<ActionRow> result = new ArrayList<>();
         for (int i = 0; i < choices.size() && result.size() < 5; i += perRow) {
             List<Button> buttons = new ArrayList<>();
             for (Choice choice : choices.subList(i, Math.min(i + perRow, choices.size()))) {
-                String action=choice.action().split(":")[1];
+                String[] parts = choice.action().split(":");
+                String action = parts.length > 1 ? parts[1] : "";
                 String fallback=action.contains("reject")?config.discordRejectStyle:java.util.Set.of("back","menu","view","punish","list").contains(action)?config.discordBackStyle:config.discordActionStyle;
-                var style=net.dv8tion.jda.api.interactions.components.buttons.ButtonStyle.valueOf(config.buttonStyles.getOrDefault(action,fallback).toUpperCase(java.util.Locale.ROOT));
-                buttons.add(net.dv8tion.jda.api.interactions.components.buttons.Button.of(style,choice.action(),choice.label()));
+                var style = parseStyle(config.buttonStyles.getOrDefault(action, fallback));
+                String label = choice.label() == null || choice.label().isEmpty() ? "?"
+                        : (choice.label().length() > Button.LABEL_MAX_LENGTH
+                        ? choice.label().substring(0, Button.LABEL_MAX_LENGTH - 1) + "…" : choice.label());
+                buttons.add(net.dv8tion.jda.api.interactions.components.buttons.Button.of(style,choice.action(),label));
             }
             result.add(ActionRow.of(buttons));
         }
         return result;
+    }
+
+    private static net.dv8tion.jda.api.interactions.components.buttons.ButtonStyle parseStyle(String raw) {
+        if (raw != null) {
+            try {
+                var style = net.dv8tion.jda.api.interactions.components.buttons.ButtonStyle.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+                if (style != net.dv8tion.jda.api.interactions.components.buttons.ButtonStyle.LINK
+                        && style != net.dv8tion.jda.api.interactions.components.buttons.ButtonStyle.UNKNOWN) {
+                    return style;
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return net.dv8tion.jda.api.interactions.components.buttons.ButtonStyle.SECONDARY;
     }
 }

@@ -24,6 +24,7 @@ public class DiscordTitulMenu {
 
     private static final String PREFIX = "titul_";
     private static final String ACTION_LIST = "list";
+    private static final String ACTION_LIST_PAGE = "list_p_";
     private static final String ACTION_LIST_NEW = "listnew";
     private static final String ACTION_VIEW = "view_";
     private static final String ACTION_ACCEPT = "acc_";
@@ -60,38 +61,45 @@ public class DiscordTitulMenu {
 
     public void handleButton(ButtonInteractionEvent event) {
         String userId = event.getUser().getId();
+        boolean ephemeral = event.isFromGuild();
         if (!titulService.isAvailable()) {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.titul.unavailable)).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.titul.unavailable)).setEphemeral(ephemeral).queue();
             return;
         }
         if (!titulService.admins().isAdmin(BindingType.DISCORD, userId)) {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.titul.noAccess)).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.titul.noAccess)).setEphemeral(ephemeral).queue();
             return;
         }
         String action = event.getComponentId().substring(PREFIX.length());
         if (action.equals(ACTION_LIST)) {
-            event.editMessageEmbeds(listEmbed()).setComponents(listRows(userId)).setAttachments().queue();
+            event.editMessageEmbeds(listEmbed()).setComponents(listRows(userId, 0)).setAttachments().queue();
+        } else if (action.startsWith(ACTION_LIST_PAGE)) {
+            int page = Math.max(0, parseId(action.substring(ACTION_LIST_PAGE.length())));
+            event.editMessageEmbeds(listEmbed()).setComponents(listRows(userId, page)).setAttachments().queue();
         } else if (action.equals(ACTION_LIST_NEW)) {
-            event.replyEmbeds(listEmbed()).setComponents(listRows(userId)).queue();
+            event.replyEmbeds(listEmbed()).setComponents(listRows(userId, 0)).setEphemeral(ephemeral).queue();
         } else if (action.equals(ACTION_NOTIFY)) {
             titulService.admins().toggleNotifying(BindingType.DISCORD, userId);
-            event.editMessageEmbeds(listEmbed()).setComponents(listRows(userId)).setAttachments().queue();
+            event.editMessageEmbeds(listEmbed()).setComponents(listRows(userId, 0)).setAttachments().queue();
         } else if (action.startsWith(ACTION_VIEW)) {
             int id = parseId(action.substring(ACTION_VIEW.length()));
-            event.deferReply().queue(hook -> {
+            event.deferReply(ephemeral).queue(hook -> {
                 MessageCreateData details = details(id, botMessages.titul.details);
-                hook.sendMessage(details != null ? details : result(EmbedType.ERROR, botMessages.titul.notFound)).queue();
+                hook.sendMessage(details != null ? details : result(EmbedType.ERROR, botMessages.titul.notFound))
+                        .setEphemeral(ephemeral).queue();
             });
         } else if (action.startsWith(ACTION_ACCEPT)) {
             int id = parseId(action.substring(ACTION_ACCEPT.length()));
             event.editComponents(Collections.emptyList()).queue(hook -> titulService.accept(id).thenAccept(decision ->
-                    hook.sendMessage(decisionMessage(decision, botMessages.titul.accepted)).queue()));
+                    hook.sendMessage(decisionMessage(decision, botMessages.titul.accepted))
+                            .setEphemeral(ephemeral).queue()));
         } else if (action.startsWith(ACTION_REJECT)) {
             int id = parseId(action.substring(ACTION_REJECT.length()));
             event.editComponents(Collections.emptyList()).queue(hook ->
-                    hook.sendMessage(decisionMessage(titulService.reject(id), botMessages.titul.rejected)).queue());
+                    hook.sendMessage(decisionMessage(titulService.reject(id), botMessages.titul.rejected))
+                            .setEphemeral(ephemeral).queue());
         } else {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getMenuUnknownAction())).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getMenuUnknownAction())).setEphemeral(ephemeral).queue();
         }
     }
 
@@ -105,22 +113,37 @@ public class DiscordTitulMenu {
         return embeds.embed(EmbedType.INFO, titulService.format(template, null));
     }
 
-    private List<ActionRow> listRows(String userId) {
+    private List<ActionRow> listRows(String userId, int requestedPage) {
+        List<TitulRequest> all = titulService.pending();
+        int perRow = Math.max(1, Math.min(5, botMessages.titul.discordButtonsPerRow));
+        int pageSize = Math.min(Math.max(1, botMessages.titul.discordPageSize), perRow * 4);
+        int totalPages = Math.max(1, (all.size() + pageSize - 1) / pageSize);
+        int page = Math.max(0, Math.min(requestedPage, totalPages - 1));
+        int from = page * pageSize;
+        int to = Math.min(from + pageSize, all.size());
+
         List<Button> buttons = new ArrayList<>();
-        for (TitulRequest request : titulService.pending()) {
-            if (buttons.size() >= Math.min(Math.max(1,botMessages.titul.discordPageSize), Math.max(1,Math.min(5,botMessages.titul.discordButtonsPerRow))*4)) {
-                break;
-            }
+        for (int i = from; i < to; i++) {
+            TitulRequest request = all.get(i);
             buttons.add(embeds.button(botMessages.titul.discordRequestStyle, PREFIX + ACTION_VIEW + request.id(),
                     label(titulService.format(botMessages.titul.listButton, request))));
         }
         List<ActionRow> rows = new ArrayList<>();
-        for (int i = 0; i < buttons.size(); i += Math.max(1,Math.min(5,botMessages.titul.discordButtonsPerRow))) {
-            rows.add(ActionRow.of(buttons.subList(i, Math.min(i + Math.max(1,Math.min(5,botMessages.titul.discordButtonsPerRow)), buttons.size()))));
+        for (int i = 0; i < buttons.size(); i += perRow) {
+            rows.add(ActionRow.of(buttons.subList(i, Math.min(i + perRow, buttons.size()))));
+        }
+        List<Button> controls = new ArrayList<>();
+        if (page > 0) {
+            controls.add(embeds.button(ButtonKey.MENU_BACK, PREFIX + ACTION_LIST_PAGE + (page - 1), "◀"));
+        }
+        if (page + 1 < totalPages) {
+            controls.add(embeds.button(ButtonKey.MENU_BACK, PREFIX + ACTION_LIST_PAGE + (page + 1), "▶"));
         }
         boolean notifying = titulService.admins().isNotifying(BindingType.DISCORD, userId);
-        rows.add(ActionRow.of(
-                embeds.button(ButtonKey.MENU_BACK, DiscordMenu.PREFIX + "back", messages.getMenuBackButton())));
+        controls.add(embeds.button(botMessages.controls.notificationStyle, PREFIX + ACTION_NOTIFY,
+                notifying ? "🔔 Уведомления: ВКЛ" : "🔕 Уведомления: ВЫКЛ"));
+        controls.add(embeds.button(ButtonKey.MENU_BACK, DiscordMenu.PREFIX + "back", messages.getMenuBackButton()));
+        rows.add(ActionRow.of(controls));
         return rows;
     }
 

@@ -32,7 +32,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 public class DiscordMenu {
-    private ReportService reports;
+    private volatile ReportService reports;
 
     public void setReports(ReportService reports) { this.reports = reports; }
 
@@ -162,7 +162,8 @@ public class DiscordMenu {
             case ACTION_TWINK_DELETE_NO -> acknowledge(event,
                     hook -> sendResult(hook, EmbedType.INFO, messages.getTwinkDeleteCancelled()));
             case ACTION_SKINS -> skinsMenu.open(event, userId);
-            default -> event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getMenuUnknownAction())).queue();
+            default -> event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getMenuUnknownAction()))
+                    .setEphemeral(event.isFromGuild()).queue();
         }
     }
 
@@ -177,7 +178,7 @@ public class DiscordMenu {
             return;
         }
         String nick = event.getValue(MODAL_NICK_FIELD) != null ? event.getValue(MODAL_NICK_FIELD).getAsString() : "";
-        event.deferReply().queue(hook -> twinkService.invite(BindingType.DISCORD, userId, nick).thenAccept(result -> {
+        event.deferReply(event.isFromGuild()).queue(hook -> twinkService.invite(BindingType.DISCORD, userId, nick).thenAccept(result -> {
             switch (result.status()) {
                 case CREATED -> sendResult(hook, EmbedType.SUCCESS,
                         messages.getTwinkCreated(result.twinkName(), result.code(), result.lifetimeMinutes()));
@@ -206,7 +207,7 @@ public class DiscordMenu {
         }
         if (!twinkService.isAvailable()) {
             event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getTwinkUnavailable()))
-                    .addActionRow(openButton()).queue();
+                    .addActionRow(openButton()).setEphemeral(event.isFromGuild()).queue();
             return;
         }
         Slots slots = twinkService.slots(BindingType.DISCORD, userId);
@@ -230,7 +231,8 @@ public class DiscordMenu {
     }
 
     private List<ActionRow> rows(List<Button> buttons, int perRow) {
-        perRow=Math.max(1,Math.min(5,perRow));
+        int minPerRow = (buttons.size() + MAX_ROWS - 1) / MAX_ROWS;
+        perRow = Math.max(1, Math.min(5, Math.max(perRow, minPerRow)));
         List<ActionRow> rows = new ArrayList<>();
         for (int i = 0; i < buttons.size() && rows.size() < MAX_ROWS; i += perRow) {
             rows.add(ActionRow.of(buttons.subList(i, Math.min(i + perRow, buttons.size()))));
@@ -246,7 +248,7 @@ public class DiscordMenu {
                 .anyMatch(entry -> entry.name().equalsIgnoreCase(twinkName));
         if (!known) {
             event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getTwinkDeleteNotFound(twinkName)))
-                    .addActionRow(openButton()).queue();
+                    .addActionRow(openButton()).setEphemeral(event.isFromGuild()).queue();
             return;
         }
         event.editMessageEmbeds(embeds.embed(EmbedType.WARNING, messages.getTwinkDeleteConfirm(twinkName)))
@@ -273,13 +275,13 @@ public class DiscordMenu {
         }
         if (!twinkService.isAvailable()) {
             event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getTwinkUnavailable()))
-                    .addActionRow(openButton()).queue();
+                    .addActionRow(openButton()).setEphemeral(event.isFromGuild()).queue();
             return;
         }
         Slots slots = twinkService.slots(BindingType.DISCORD, userId);
         if (slots.free() == 0) {
             event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getTwinkLimit(slots.max(), twinkList(slots))))
-                    .addActionRow(openButton()).queue();
+                    .addActionRow(openButton()).setEphemeral(event.isFromGuild()).queue();
             return;
         }
         TextInput input = TextInput.create(MODAL_NICK_FIELD, messages.getTwinkModalLabel(), TextInputStyle.SHORT)
@@ -464,7 +466,8 @@ public class DiscordMenu {
                 ? event.getValue(MODAL_BANK_RECIPIENT).getAsString().trim() : "";
         String rawAmount = event.getValue(MODAL_BANK_AMOUNT) != null
                 ? event.getValue(MODAL_BANK_AMOUNT).getAsString() : "";
-        event.deferReply().queue(hook -> {
+        boolean ephemeral = event.isFromGuild();
+        event.deferReply(ephemeral).queue(hook -> {
             if (playerUuid == null) {
                 send(hook, EmbedType.ERROR, messages.getMenuNotBound());
                 return;
@@ -479,10 +482,12 @@ public class DiscordMenu {
                     sendResult(hook, EmbedType.ERROR, bankError(quote));
                     return;
                 }
+                String token = bankService.issueTransferToken(playerUuid, quote);
                 hook.sendMessageEmbeds(embeds.embed(EmbedType.WARNING, bankText(skinsBot.bank.confirmText, quote)))
+                        .setEphemeral(ephemeral)
                         .setComponents(ActionRow.of(
                                 embeds.button(skinsBot.bank.discordYesStyle,
-                                        PREFIX + ACTION_BANK_YES + quote.cardId() + "_" + quote.amount(),
+                                        PREFIX + ACTION_BANK_YES + token,
                                         skinsBot.bank.confirmYesButton),
                                 embeds.button(skinsBot.bank.discordNoStyle, PREFIX + ACTION_BANK_NO,
                                         skinsBot.bank.confirmNoButton)))
@@ -491,19 +496,18 @@ public class DiscordMenu {
         });
     }
 
-    private void confirmBankTransfer(InteractionHook hook, String userId, String payload) {
+    private void confirmBankTransfer(InteractionHook hook, String userId, String token) {
         UUID playerUuid = bindingService.getPlayerByBinding(BindingType.DISCORD, userId);
         if (playerUuid == null) {
             send(hook, EmbedType.ERROR, messages.getMenuNotBound());
             return;
         }
-        int split = payload.lastIndexOf('_');
-        int amount = split > 0 ? BankService.parseAmount(payload.substring(split + 1)) : -1;
-        if (amount < 0) {
-            sendResult(hook, EmbedType.ERROR, skinsBot.bank.invalidAmount);
+        BankService.PendingTransfer pending = bankService.consumeTransferToken(playerUuid, token);
+        if (pending == null) {
+            sendResult(hook, EmbedType.ERROR, skinsBot.bank.transferError);
             return;
         }
-        bankService.transfer(playerUuid, payload.substring(0, split), amount, "discord").thenAccept(quote -> {
+        bankService.transfer(playerUuid, pending, "discord").thenAccept(quote -> {
             if (quote.status() == BankService.Status.OK) {
                 sendResult(hook, EmbedType.SUCCESS, bankText(skinsBot.bank.success, quote));
             } else {
@@ -541,7 +545,7 @@ public class DiscordMenu {
             return;
         }
         String playerName = resolveName(playerUuid);
-        event.deferReply().queue(hook -> roleService.syncBinding(userId, playerName).thenAccept(done -> {
+        event.deferReply(event.isFromGuild()).queue(hook -> roleService.syncBinding(userId, playerName).thenAccept(done -> {
             if (done) {
                 sendResult(hook, EmbedType.SUCCESS, messages.getMenuSyncSuccess(playerName));
             } else {
@@ -557,7 +561,7 @@ public class DiscordMenu {
         }
         if (!passwordService.isAvailable()) {
             event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getMenuPasswordUnavailable()))
-                    .addActionRow(openButton()).queue();
+                    .addActionRow(openButton()).setEphemeral(event.isFromGuild()).queue();
             return;
         }
         event.editMessageEmbeds(embeds.embed(EmbedType.WARNING, messages.getMenuPasswordConfirm(resolveName(playerUuid))))
@@ -587,7 +591,8 @@ public class DiscordMenu {
     private UUID boundPlayer(ButtonInteractionEvent event, String userId) {
         UUID playerUuid = bindingService.getPlayerByBinding(BindingType.DISCORD, userId);
         if (playerUuid == null) {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getMenuNotBound())).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, messages.getMenuNotBound()))
+                    .setEphemeral(event.isFromGuild()).queue();
         }
         return playerUuid;
     }
@@ -597,11 +602,14 @@ public class DiscordMenu {
     }
 
     private void send(InteractionHook hook, EmbedType type, String message) {
-        hook.sendMessageEmbeds(embeds.embed(type, message)).queue();
+        hook.sendMessageEmbeds(embeds.embed(type, message))
+                .setEphemeral(hook.getInteraction().isFromGuild()).queue();
     }
 
     private void sendResult(InteractionHook hook, EmbedType type, String message) {
-        hook.sendMessageEmbeds(embeds.embed(type, message)).addActionRow(openButton()).queue();
+        hook.sendMessageEmbeds(embeds.embed(type, message))
+                .addActionRow(openButton())
+                .setEphemeral(hook.getInteraction().isFromGuild()).queue();
     }
 
     private String resolveName(UUID playerUuid) {

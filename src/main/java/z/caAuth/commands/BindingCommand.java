@@ -63,6 +63,10 @@ public class BindingCommand {
             return;
         }
         String code = accountManager.generateVerificationCode(player.getUniqueId(), player.getName());
+        if (code == null) {
+            Colors.sendMessage(player, authMessagesConfig.getErrorPrefix() + "Не удалось сгенерировать код, попробуйте позже.");
+            return;
+        }
         Colors.sendMessage(player, authMessagesConfig.getVerificationCodeGenerated(code));
         Colors.sendMessage(player, authMessagesConfig.getVerificationCodeInstructions());
     }

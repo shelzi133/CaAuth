@@ -67,7 +67,11 @@ public class SkinService {
     }
 
     public void remove(UUID owner, int slot) {
+        SkinProfile existing = accountManager.getSkinProfile(owner, slot);
         accountManager.deleteSkinProfile(owner, slot);
+        if (existing != null && existing.source() == SkinSource.PNG && isAvailable()) {
+            SkinsRestorerHook.removeCustomSkin(existing.skinId());
+        }
     }
 
     public List<Account> accounts(UUID owner) {
@@ -126,7 +130,7 @@ public class SkinService {
             return new Result(Status.INVALID_PNG, null);
         }
         try {
-            return store(owner, slot, SkinSource.PNG, PNG_LABEL, SkinsRestorerHook.fromPng(png));
+            return store(owner, slot, SkinSource.PNG, PNG_LABEL, SkinsRestorerHook.fromPng(owner, slot, png));
         } catch (Exception e) {
             plugin.getLogger().warning("Не удалось загрузить PNG-скин: " + e.getMessage());
             return new Result(Status.ERROR, null);
@@ -164,9 +168,14 @@ public class SkinService {
     }
 
     private Result store(UUID owner, int slot, SkinSource source, String input, SkinData data) {
+        SkinProfile previous = accountManager.getSkinProfile(owner, slot);
         SkinProfile profile = new SkinProfile(slot, source, input, data.skinId(), data.skinType(), data.variant(),
                 data.value(), data.signature());
         accountManager.saveSkinProfile(owner, profile);
+        if (previous != null && previous.source() == SkinSource.PNG
+                && !previous.skinId().equals(data.skinId()) && isAvailable()) {
+            SkinsRestorerHook.removeCustomSkin(previous.skinId());
+        }
         return new Result(Status.OK, profile);
     }
 
@@ -178,13 +187,24 @@ public class SkinService {
     }
 
     private static boolean isSkinPng(byte[] png) {
-        if (png.length < PNG_SIGNATURE.length) {
+        // Minimum valid PNG header: 8-byte signature + 4-byte length + 4-byte "IHDR" + 4-byte width + 4-byte height = 24 bytes
+        if (png.length < 24) {
             return false;
         }
         for (int i = 0; i < PNG_SIGNATURE.length; i++) {
             if (png[i] != PNG_SIGNATURE[i]) {
                 return false;
             }
+        }
+        if (png[12] != 'I' || png[13] != 'H' || png[14] != 'D' || png[15] != 'R') {
+            return false;
+        }
+        int width = ((png[16] & 0xFF) << 24) | ((png[17] & 0xFF) << 16)
+                | ((png[18] & 0xFF) << 8) | (png[19] & 0xFF);
+        int height = ((png[20] & 0xFF) << 24) | ((png[21] & 0xFF) << 16)
+                | ((png[22] & 0xFF) << 8) | (png[23] & 0xFF);
+        if (width != 64 || (height != 32 && height != 64)) {
+            return false;
         }
         try {
             BufferedImage image = ImageIO.read(new ByteArrayInputStream(png));

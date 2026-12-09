@@ -15,6 +15,7 @@ public class TelegramTitulMenu {
 
     private static final String PREFIX = "titul_";
     private static final String ACTION_LIST = "list";
+    private static final String ACTION_LIST_PAGE = "list_p_";
     private static final String ACTION_LIST_NEW = "listnew";
     private static final String ACTION_VIEW = "view_";
     private static final String ACTION_ACCEPT = "acc_";
@@ -58,12 +59,15 @@ public class TelegramTitulMenu {
         }
         String action = data.substring(PREFIX.length());
         if (action.equals(ACTION_LIST)) {
-            sender.editMessage(chatId, messageId, html(listText()), true, listKeyboard(telegramId));
+            sender.editMessage(chatId, messageId, html(listText()), true, listKeyboard(telegramId, 0));
+        } else if (action.startsWith(ACTION_LIST_PAGE)) {
+            int page = Math.max(0, parseId(action.substring(ACTION_LIST_PAGE.length())));
+            sender.editMessage(chatId, messageId, html(listText()), true, listKeyboard(telegramId, page));
         } else if (action.equals(ACTION_LIST_NEW)) {
-            send(chatId, listText(), listKeyboard(telegramId));
+            send(chatId, listText(), listKeyboard(telegramId, 0));
         } else if (action.equals(ACTION_NOTIFY)) {
             titulService.admins().toggleNotifying(BindingType.TELEGRAM, telegramId);
-            sender.editMessage(chatId, messageId, html(listText()), true, listKeyboard(telegramId));
+            sender.editMessage(chatId, messageId, html(listText()), true, listKeyboard(telegramId, 0));
         } else if (action.startsWith(ACTION_VIEW)) {
             int id = parseId(action.substring(ACTION_VIEW.length()));
             if (!sendDetails(chatId, id, botMessages.titul.details)) {
@@ -120,21 +124,40 @@ public class TelegramTitulMenu {
         return titulService.format(template, null);
     }
 
-    private InlineKeyboardMarkup listKeyboard(String telegramId) {
+    private InlineKeyboardMarkup listKeyboard(String telegramId, int requestedPage) {
+        List<TitulRequest> all = titulService.pending();
+        int perRow = Math.max(1, Math.min(5, botMessages.titul.telegramButtonsPerRow));
+        int pageSize = Math.max(1, Math.min(100, botMessages.titul.telegramPageSize));
+        int totalPages = Math.max(1, (all.size() + pageSize - 1) / pageSize);
+        int page = Math.max(0, Math.min(requestedPage, totalPages - 1));
+        int from = page * pageSize;
+        int to = Math.min(from + pageSize, all.size());
+
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
-        List<InlineKeyboardButton> current=new ArrayList<>();
-        int count=0;
-        int perRow=Math.max(1,Math.min(5,botMessages.titul.telegramButtonsPerRow));
-        for(TitulRequest request:titulService.pending()) {
-            if(count++>=Math.max(1,Math.min(100,botMessages.titul.telegramPageSize))) break;
-            current.add(button(titulService.format(botMessages.titul.listButton,request),ACTION_VIEW+request.id()));
-            if(current.size()==perRow) { rows.add(current); current=new ArrayList<>(); }
+        List<InlineKeyboardButton> current = new ArrayList<>();
+        for (int i = from; i < to; i++) {
+            TitulRequest request = all.get(i);
+            current.add(button(titulService.format(botMessages.titul.listButton, request), ACTION_VIEW + request.id()));
+            if (current.size() == perRow) {
+                rows.add(current);
+                current = new ArrayList<>();
+            }
         }
-        if(!current.isEmpty()) rows.add(current);
+        if (!current.isEmpty()) rows.add(current);
+
+        if (totalPages > 1) {
+            List<InlineKeyboardButton> nav = new ArrayList<>();
+            if (page > 0) nav.add(button("◀", ACTION_LIST_PAGE + (page - 1)));
+            if (page + 1 < totalPages) nav.add(button("▶", ACTION_LIST_PAGE + (page + 1)));
+            if (!nav.isEmpty()) rows.add(nav);
+        }
+
+        boolean notifying = titulService.admins().isNotifying(BindingType.TELEGRAM, telegramId);
+        rows.add(row(button(notifying ? "🔔 Уведомления: ВКЛ" : "🔕 Уведомления: ВЫКЛ", ACTION_NOTIFY)));
+
         InlineKeyboardButton back = new InlineKeyboardButton();
         back.setText(messages.getMenuBackButton());
         back.setCallbackData(TelegramMenu.CALLBACK_PREFIX + "back");
-        boolean notifying = titulService.admins().isNotifying(BindingType.TELEGRAM, telegramId);
         rows.add(row(back));
         return keyboard(rows);
     }

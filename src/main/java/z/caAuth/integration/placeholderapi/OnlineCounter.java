@@ -3,6 +3,7 @@ package z.caAuth.integration.placeholderapi;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
+import org.bukkit.metadata.MetadataValue;
 import org.bukkit.plugin.Plugin;
 
 import java.util.ArrayList;
@@ -26,17 +27,23 @@ public class OnlineCounter {
 
         if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
             Player viewer = players.stream()
-                    .filter(p -> !p.hasPermission("vanish.show"))
+                    .filter(p -> !p.isOp()
+                            && !p.hasPermission("vanish.show")
+                            && !p.hasPermission("sv.see")
+                            && !p.hasPermission("pv.see")
+                            && !p.hasPermission("essentials.vanish.see"))
                     .findFirst()
-                    .orElse(players.get(0));
-            try {
-                String parsed = PlaceholderAPI.setPlaceholders(viewer, VANISH_PLACEHOLDER);
-                if (parsed != null && !parsed.equals(VANISH_PLACEHOLDER)) {
-                    return Integer.parseInt(parsed.trim());
+                    .orElse(null);
+            if (viewer != null) {
+                try {
+                    String parsed = PlaceholderAPI.setPlaceholders(viewer, VANISH_PLACEHOLDER);
+                    if (parsed != null && !parsed.equals(VANISH_PLACEHOLDER)) {
+                        return Integer.parseInt(parsed.trim());
+                    }
+                } catch (NumberFormatException ignored) {
+                } catch (Throwable t) {
+                    plugin.getLogger().warning("Ошибка плейсхолдера " + VANISH_PLACEHOLDER + ": " + t);
                 }
-            } catch (NumberFormatException ignored) {
-            } catch (Throwable t) {
-                plugin.getLogger().warning("Ошибка плейсхолдера " + VANISH_PLACEHOLDER + ": " + t);
             }
         }
 
@@ -45,8 +52,17 @@ public class OnlineCounter {
 
     private int countVisiblePlayers(List<Player> players) {
         long hidden = players.stream()
-                .filter(p -> players.stream().anyMatch(viewer -> viewer != p && !viewer.canSee(p)))
+                .filter(OnlineCounter::isVanished)
                 .count();
         return (int) (players.size() - hidden);
+    }
+
+    private static boolean isVanished(Player player) {
+        for (MetadataValue meta : player.getMetadata("vanished")) {
+            if (meta.asBoolean()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

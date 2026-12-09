@@ -151,12 +151,8 @@ public final class Colors {
     }
 
     public static String processTelegramColors(String text) {
-        if (text == null) {
-            return "";
-        }
-        String result = wrapColorTagsHtml(text);
-        result = wrapHexMarkersHtml(result);
-        return result;
+        // Telegram Bot API HTML mode forbids <span style="...">; strip color markers cleanly.
+        return processDiscordColors(text);
     }
 
     private static String wrapColorTagsHtml(String text) {

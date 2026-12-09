@@ -16,7 +16,7 @@ import net.dv8tion.jda.api.utils.messages.MessageCreateData;
 import net.dv8tion.jda.api.utils.FileUpload;
 import okhttp3.OkHttpClient;
 import org.bukkit.Bukkit;
-import org.bukkit.plugin.java.JavaPlugin;
+import z.caAuth.CaAuth;
 import org.bukkit.scheduler.BukkitTask;
 import z.caAuth.account.BindingType;
 import z.caAuth.banking.BankService;
@@ -59,7 +59,7 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
     private static final String LOGIN_DENY_PREFIX = "login_deny_";
     private static final long PRESENCE_UPDATE_PERIOD_TICKS = 200L;
 
-    private final JavaPlugin plugin;
+    private final CaAuth plugin;
     private final LoginConfirmationManager confirmationManager;
     private final DiscordMessageHandler messageHandler;
     private final DiscordMenu menu;
@@ -76,21 +76,23 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
     private final TitulService titulService;
     private final PrivateBotMenu privateMenu;
     private final boolean captureDiscordEvidence;
+    private final BindingService bindingService;
     private volatile ReportService reports;
-    private DiscordReports reportTransport;
+    private volatile DiscordReports reportTransport;
 
-    private java.util.concurrent.ExecutorService eventPool;
-    private JDA jda;
-    private boolean isRunning = false;
-    private BukkitTask presenceUpdateTask;
-    private int lastPresenceCount = -1;
+    private volatile java.util.concurrent.ExecutorService eventPool;
+    private volatile JDA jda;
+    private volatile boolean isRunning = false;
+    private volatile BukkitTask presenceUpdateTask;
+    private volatile int lastPresenceCount = -1;
 
-    public DiscordBot(JavaPlugin plugin, BindingService bindingService, PasswordService passwordService,
+    public DiscordBot(CaAuth plugin, BindingService bindingService, PasswordService passwordService,
                       TwinkService twinkService, DiscordBotMessages messagesConfig, RolesConfig rolesConfig, LoginConfirmationManager confirmationManager,
                       String token, String guildId, AuthConfig authConfig, SkinService skinService, SkinsConfig skinsConfig,
                       SkinsBotMessages skinsBot, BankService bankService, TitulService titulService,
                       PrivateBotMenu privateMenu, boolean captureDiscordEvidence) {
         this.plugin = plugin;
+        this.bindingService = bindingService;
         this.titulService = titulService;
         this.privateMenu = privateMenu;
         this.captureDiscordEvidence = captureDiscordEvidence;
@@ -102,7 +104,6 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
         this.authConfig = authConfig;
         this.proxy = BotProxy.appliesTo(authConfig.proxy, BindingType.DISCORD) ? authConfig.proxy : null;
         this.roleService = new DiscordRoleService(plugin, bindingService, rolesConfig, this);
-        bindingService.setDiscordUnbindHandler(roleService::revokeBinding);
         this.embeds = new DiscordEmbeds(messagesConfig);
         this.skinsMenu = new DiscordSkinsMenu(bindingService, skinService, skinsConfig, skinsBot, embeds);
         this.titulMenu = new DiscordTitulMenu(titulService, skinsBot, messagesConfig, embeds);
@@ -144,6 +145,7 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
             registerCommands();
 
             isRunning = true;
+            bindingService.setDiscordUnbindHandler(roleService::revokeBinding);
             startPresenceUpdater();
             plugin.getLogger().info("Discord бот успешно запущен!");
         } catch (Exception e) {
@@ -155,28 +157,42 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
                 e.printStackTrace();
             }
             isRunning = false;
-            if(eventPool!=null) eventPool.shutdownNow();
+            if (jda != null) {
+                try { jda.shutdownNow(); } catch (Exception ignored) {}
+                jda = null;
+            }
+            if (eventPool != null) {
+                eventPool.shutdownNow();
+                eventPool = null;
+            }
         }
     }
 
     @Override
     public void stop() {
         stopPresenceUpdater();
-        if (jda != null) {
-            isRunning = false;
-            jda.shutdown();
+        isRunning = false;
+        bindingService.setDiscordUnbindHandler(null);
+        JDA currentJda = jda;
+        if (currentJda != null) {
+            currentJda.shutdown();
             try {
-                if (!jda.awaitShutdown(Duration.ofSeconds(5))) {
-                    jda.shutdownNow();
-                    jda.awaitShutdown(Duration.ofSeconds(5));
+                if (!currentJda.awaitShutdown(Duration.ofSeconds(5))) {
+                    currentJda.shutdownNow();
+                    currentJda.awaitShutdown(Duration.ofSeconds(5));
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                jda.shutdownNow();
+                currentJda.shutdownNow();
             }
+            jda = null;
             plugin.getLogger().info("Discord бот остановлен.");
         }
-        if(eventPool!=null) eventPool.shutdownNow();
+        var pool = eventPool;
+        if (pool != null) {
+            pool.shutdownNow();
+            eventPool = null;
+        }
     }
 
     private void registerCommands() {
@@ -233,13 +249,18 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
 
     public void detachReports() {
         ReportService service = reports;
-        if (service != null && reportTransport != null) service.unregister(BindingType.DISCORD, reportTransport);
+        DiscordReports transport = reportTransport;
         reports = null;
+        reportTransport = null;
+        menu.setReports(null);
+        if (service != null && transport != null) service.unregister(BindingType.DISCORD, transport);
     }
 
     public void publishReports() {
-        if (reportTransport == null || reports == null || !reports.config().enabled) throw new IllegalStateException("Reports unavailable");
-        reportTransport.publish();
+        ReportService service = reports;
+        DiscordReports transport = reportTransport;
+        if (transport == null || service == null || !service.config().enabled) throw new IllegalStateException("Reports unavailable");
+        transport.publish();
     }
 
     public String getGuildId() {
@@ -316,6 +337,12 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
     }
 
     @Override
+    public void sendBanNotice(String discordId, String text) {
+        withPrivateChannel(discordId, channel -> channel.sendMessage(personalBanMessage(text))
+                .queue(null, failure -> plugin.getLogger().warning("Не удалось отправить бан в Discord: " + failure.getMessage())));
+    }
+
+    @Override
     public void sendTitulRequest(String discordId, TitulRequest request) {
         withPrivateChannel(discordId, channel -> {
             MessageCreateData data = titulMenu.notification(request);
@@ -346,6 +373,7 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
 
     @Override
     public void onButtonInteraction(ButtonInteractionEvent event) {
+        if (replyIfBanned(event)) return;
         String componentId = event.getComponentId();
         if (privateMenu != null && PrivateBotMenu.handles(componentId)) {
             if (componentId.equals(PrivateBotMenu.HOME)) {
@@ -362,33 +390,34 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
             return;
         }
         if(componentId.equals("rp:menu")) { menu.replyMenu(event,()->learnAdmin(event.getUser())); return; }
-        if(componentId.startsWith("rp:custom:") && reports != null) {
-            var input=net.dv8tion.jda.api.interactions.components.text.TextInput.create("duration",reports.text("durationLabel"),net.dv8tion.jda.api.interactions.components.text.TextInputStyle.SHORT).setMaxLength(10).build();
-            event.replyModal(net.dv8tion.jda.api.interactions.modals.Modal.create("report_duration:"+componentId.substring("rp:custom:".length()),reports.text("durationModal")).addActionRow(input).build()).queue();
+        ReportService currentReports = reports;
+        if(componentId.startsWith("rp:custom:") && currentReports != null) {
+            var input=net.dv8tion.jda.api.interactions.components.text.TextInput.create("duration",currentReports.text("durationLabel"),net.dv8tion.jda.api.interactions.components.text.TextInputStyle.SHORT).setMaxLength(10).build();
+            event.replyModal(net.dv8tion.jda.api.interactions.modals.Modal.create("report_duration:"+componentId.substring("rp:custom:".length()),currentReports.text("durationModal")).addActionRow(input).build()).queue();
             return;
         }
-        if(componentId.startsWith("rp:reason-entry:") && reports != null) {
+        if(componentId.startsWith("rp:reason-entry:") && currentReports != null) {
             String context=componentId.substring("rp:reason-entry:".length());
-            var input=net.dv8tion.jda.api.interactions.components.text.TextInput.create("reason",reports.text("reasonLabel"),net.dv8tion.jda.api.interactions.components.text.TextInputStyle.PARAGRAPH).setMaxLength(reports.config().maxReasonLength).build();
-            event.replyModal(net.dv8tion.jda.api.interactions.modals.Modal.create("report_reason:"+context,reports.text("reasonModal")).addActionRow(input).build()).queue();
+            var input=net.dv8tion.jda.api.interactions.components.text.TextInput.create("reason",currentReports.text("reasonLabel"),net.dv8tion.jda.api.interactions.components.text.TextInputStyle.PARAGRAPH).setMaxLength(currentReports.config().maxReasonLength).build();
+            event.replyModal(net.dv8tion.jda.api.interactions.modals.Modal.create("report_reason:"+context,currentReports.text("reasonModal")).addActionRow(input).build()).queue();
             return;
         }
-        if (componentId.equals("rp:new") && reports != null && reports.config().enabled) {
-            if(event.getGuild()==null || !event.getChannel().getId().equals(reports.config().discordChannelId)) {
-                event.reply(reports.text("discordChannelOnly")).setEphemeral(true).queue(); return;
+        if (componentId.equals("rp:new") && currentReports != null && currentReports.config().enabled) {
+            if(event.getGuild()==null || !event.getChannel().getId().equals(currentReports.config().discordChannelId)) {
+                event.reply(currentReports.text("discordChannelOnly")).setEphemeral(true).queue(); return;
             }
-            var nick = net.dv8tion.jda.api.interactions.components.text.TextInput.create("offender", reports.text("modalOffender"), net.dv8tion.jda.api.interactions.components.text.TextInputStyle.SHORT).setMinLength(3).setMaxLength(16).build();
-            var description = net.dv8tion.jda.api.interactions.components.text.TextInput.create("description", reports.text("modalDescription"), net.dv8tion.jda.api.interactions.components.text.TextInputStyle.PARAGRAPH).setMaxLength(reports.config().maxDescriptionLength).build();
-            var incidentTime=net.dv8tion.jda.api.interactions.components.text.TextInput.create("incidentTime",reports.text("modalIncidentTime"),net.dv8tion.jda.api.interactions.components.text.TextInputStyle.SHORT).setPlaceholder(reports.text("modalIncidentTimePlaceholder")).setMinLength(1).setMaxLength(100).setRequired(true).build();
-            event.replyModal(net.dv8tion.jda.api.interactions.modals.Modal.create("report_form", reports.text("modalTitle")).addActionRow(nick).addActionRow(description).addActionRow(incidentTime).build()).queue();
+            var nick = net.dv8tion.jda.api.interactions.components.text.TextInput.create("offender", currentReports.text("modalOffender"), net.dv8tion.jda.api.interactions.components.text.TextInputStyle.SHORT).setMinLength(3).setMaxLength(16).build();
+            var description = net.dv8tion.jda.api.interactions.components.text.TextInput.create("description", currentReports.text("modalDescription"), net.dv8tion.jda.api.interactions.components.text.TextInputStyle.PARAGRAPH).setMaxLength(currentReports.config().maxDescriptionLength).build();
+            var incidentTime=net.dv8tion.jda.api.interactions.components.text.TextInput.create("incidentTime",currentReports.text("modalIncidentTime"),net.dv8tion.jda.api.interactions.components.text.TextInputStyle.SHORT).setPlaceholder(currentReports.text("modalIncidentTimePlaceholder")).setMinLength(1).setMaxLength(100).setRequired(true).build();
+            event.replyModal(net.dv8tion.jda.api.interactions.modals.Modal.create("report_form", currentReports.text("modalTitle")).addActionRow(nick).addActionRow(description).addActionRow(incidentTime).build()).queue();
             return;
         }
-        if (componentId.startsWith(ReportService.PREFIX) && reports != null) {
+        if (componentId.startsWith(ReportService.PREFIX) && currentReports != null) {
             var member = event.getMember();
             String moderatorName = member == null ? event.getUser().getEffectiveName() : member.getEffectiveName();
             acknowledgeReport(event,hook -> {
-                reports.action(BindingType.DISCORD, event.getUser().getId(), moderatorName, componentId, view -> {
-                    replyReportPrivately(hook,event.getUser().getId(),view);
+                currentReports.action(BindingType.DISCORD, event.getUser().getId(), moderatorName, componentId, view -> {
+                    replyReportPrivately(currentReports, hook, event.getUser().getId(), view);
                 });
             });
             return;
@@ -415,26 +444,28 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
 
     @Override
     public void onModalInteraction(ModalInteractionEvent event) {
+        if (replyIfBanned(event)) return;
         if (privateMenu != null && PrivateBotMenu.handles(event.getModalId())) {
             var input = event.getValue("value");
             showPrivates(event, event.getModalId(), input == null ? "" : input.getAsString());
             return;
         }
-        if(event.getModalId().startsWith("report_duration:") && reports != null) {
+        ReportService currentReports = reports;
+        if(event.getModalId().startsWith("report_duration:") && currentReports != null) {
             String context=event.getModalId().substring("report_duration:".length());
             String[] values=context.split(":");
-            acknowledgeReport(event,hook -> reports.customDuration(BindingType.DISCORD,event.getUser().getId(),Long.parseLong(values[0]),values[1],event.getValue("duration").getAsString().trim(),view -> hook.sendMessageEmbeds(DiscordReports.embed(view,reports.config())).setEphemeral(true).setComponents(DiscordReports.rows(view,reports.config())).queue()));
+            acknowledgeReport(event,hook -> currentReports.customDuration(BindingType.DISCORD,event.getUser().getId(),Long.parseLong(values[0]),values[1],event.getValue("duration").getAsString().trim(),view -> hook.sendMessageEmbeds(DiscordReports.embed(view,currentReports.config())).setEphemeral(true).setComponents(DiscordReports.rows(view,currentReports.config())).queue()));
             return;
         }
 
-        if(event.getModalId().startsWith("report_reason:") && reports != null) {
+        if(event.getModalId().startsWith("report_reason:") && currentReports != null) {
             String[] context=event.getModalId().split(":");
-            acknowledgeReport(event,hook -> reports.submitReason(BindingType.DISCORD,event.getUser().getId(),Long.parseLong(context[1]),context[2],Long.parseLong(context[3]),event.getValue("reason").getAsString(),view -> hook.sendMessageEmbeds(DiscordReports.embed(view,reports.config())).setEphemeral(true).setComponents(DiscordReports.rows(view,reports.config())).queue()));
+            acknowledgeReport(event,hook -> currentReports.submitReason(BindingType.DISCORD,event.getUser().getId(),Long.parseLong(context[1]),context[2],Long.parseLong(context[3]),event.getValue("reason").getAsString(),view -> hook.sendMessageEmbeds(DiscordReports.embed(view,currentReports.config())).setEphemeral(true).setComponents(DiscordReports.rows(view,currentReports.config())).queue()));
             return;
         }
 
-        if (event.getModalId().equals("report_form") && reports != null) {
-            acknowledgeReport(event,hook -> reports.discordForm(event.getUser().getId(), event.getGuild()==null?"":event.getChannel().getId(), event.getValue("offender").getAsString().trim(), event.getValue("description").getAsString().trim(), event.getValue("incidentTime")==null?"":event.getValue("incidentTime").getAsString().trim(), view -> replyReportPrivately(hook,event.getUser().getId(),view)));
+        if (event.getModalId().equals("report_form") && currentReports != null) {
+            acknowledgeReport(event,hook -> currentReports.discordForm(event.getUser().getId(), event.getGuild()==null?"":event.getChannel().getId(), event.getValue("offender").getAsString().trim(), event.getValue("description").getAsString().trim(), event.getValue("incidentTime")==null?"":event.getValue("incidentTime").getAsString().trim(), view -> replyReportPrivately(currentReports, hook, event.getUser().getId(), view)));
             return;
         }
         if (menu.isMenuModal(event.getModalId())) {
@@ -468,6 +499,7 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
     @Override
     public void onSlashCommandInteraction(SlashCommandInteractionEvent event) {
         if (event.getName().equals(DiscordMenu.COMMAND_NAME)) {
+            if (replyIfBanned(event)) return;
             menu.replyMenu(event, () -> learnAdmin(event.getUser()));
         }
     }
@@ -475,17 +507,25 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
     @Override
     public void onMessageReceived(MessageReceivedEvent event) {
         if (event.getAuthor().isBot()) return;
+        ReportService currentReports = reports;
         if(event.isFromGuild()) {
-            if(captureDiscordEvidence && reports!=null && reports.config().enabled && !event.getMessage().getAttachments().isEmpty()) {
-                List<ReportService.Upload> uploads=event.getMessage().getAttachments().stream().map(file -> new ReportService.Upload(file.getFileName(),file.getSize(),()-> {
-                    try(var stream=file.getProxy().download().get()) { return stream.readAllBytes(); }
-                })).toList();
-                reports.ticketEvidence(event.getChannel().getId(),event.getAuthor().getId(),uploads,view -> event.getAuthor().openPrivateChannel().queue(channel -> channel.sendMessageEmbeds(DiscordReports.embed(view,reports.config())).setAllowedMentions(List.of()).queue()));
+            if(captureDiscordEvidence && currentReports!=null && currentReports.config().enabled && !event.getMessage().getAttachments().isEmpty()) {
+                int maxBytes = Math.max(1, currentReports.config().maxAttachmentBytes);
+                List<ReportService.Upload> uploads=event.getMessage().getAttachments().stream().map(file -> new ReportService.Upload(file.getFileName(),file.getSize(),()->
+                        downloadAttachmentBounded(file, maxBytes))).toList();
+                currentReports.ticketEvidence(event.getChannel().getId(),event.getAuthor().getId(),uploads,
+                        ban -> sendBanNotice(event.getAuthor().getId(), ban),
+                        view -> event.getAuthor().openPrivateChannel().queue(channel -> channel.sendMessageEmbeds(DiscordReports.embed(view,currentReports.config())).setAllowedMentions(List.of()).queue()));
             }
             return;
         }
-        learnAdmin(event.getAuthor());
         String userId = event.getAuthor().getId();
+        String ban = plugin.botBan(type(), userId);
+        if (ban != null) {
+            event.getChannel().sendMessage(personalBanMessage(ban)).queue();
+            return;
+        }
+        learnAdmin(event.getAuthor());
         String text = event.getMessage().getContentRaw();
         if (menu.isMenuText(text.trim())) {
             menu.sendMenu(event.getChannel(), userId);
@@ -495,14 +535,14 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
             skinsMenu.handlePrivateMessage(event);
             return;
         }
-        if (reports != null && reports.config().enabled) {
+        if (currentReports != null && currentReports.config().enabled) {
+            int maxBytes = Math.max(1, currentReports.config().maxAttachmentBytes);
             List<ReportService.Upload> uploads = event.getMessage().getAttachments().stream()
-                    .map(a -> new ReportService.Upload(a.getFileName(), a.getSize(), () -> {
-                        try (var stream = a.getProxy().download().get()) { return stream.readAllBytes(); }
-                    })).toList();
-            reports.message(BindingType.DISCORD, userId, text, uploads,
+                    .map(a -> new ReportService.Upload(a.getFileName(), a.getSize(), () ->
+                            downloadAttachmentBounded(a, maxBytes))).toList();
+            currentReports.message(BindingType.DISCORD, userId, text, uploads,
                     view -> {
-                        var reply = event.getChannel().sendMessageEmbeds(DiscordReports.embed(view,reports.config())).setAllowedMentions(List.of()).setComponents(DiscordReports.rows(view,reports.config()));
+                        var reply = event.getChannel().sendMessageEmbeds(DiscordReports.embed(view,currentReports.config())).setAllowedMentions(List.of()).setComponents(DiscordReports.rows(view,currentReports.config()));
                         reply.queue(sent -> {
                             for (var evidence : view.evidence())
                                 event.getChannel().sendFiles(FileUpload.fromData(evidence.bytes(), evidence.name())).queue();
@@ -514,12 +554,39 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
         handlePrivateInput(event);
     }
 
+    private static byte[] downloadAttachmentBounded(net.dv8tion.jda.api.entities.Message.Attachment file, int maxBytes) throws Exception {
+        try (var stream = file.getProxy().download().get(30, java.util.concurrent.TimeUnit.SECONDS)) {
+            byte[] data = stream.readNBytes(maxBytes + 1);
+            if (data.length > maxBytes) {
+                throw new java.io.IOException("Attachment exceeds max size: " + maxBytes);
+            }
+            return data;
+        }
+    }
+
     private void handlePrivateInput(MessageReceivedEvent event) {
         if (skinsMenu.hasPendingPng(event.getAuthor().getId())) {
             skinsMenu.handlePrivateMessage(event);
             return;
         }
         messageHandler.handlePrivateMessage(event);
+    }
+
+    private boolean replyIfBanned(IReplyCallback event) {
+        String ban = plugin.botBan(type(), event.getUser().getId());
+        if (ban == null) return false;
+        event.reply(personalBanMessage(ban)).setEphemeral(true).queue();
+        return true;
+    }
+
+    private MessageCreateData personalBanMessage(String text) {
+        var message = new net.dv8tion.jda.api.utils.messages.MessageCreateBuilder().setAllowedMentions(List.of());
+        if (plugin.personalBanEmbed()) {
+            message.setEmbeds(new net.dv8tion.jda.api.EmbedBuilder().setDescription(text).setColor(0xED4245).build());
+        } else {
+            message.setContent(text);
+        }
+        return message.build();
     }
 
     private void acknowledgeReport(net.dv8tion.jda.api.interactions.callbacks.IReplyCallback event,java.util.function.Consumer<net.dv8tion.jda.api.interactions.InteractionHook> action) {
@@ -535,8 +602,8 @@ public class DiscordBot extends ListenerAdapter implements ChatBot {
         });
     }
 
-    private void replyReportPrivately(net.dv8tion.jda.api.interactions.InteractionHook hook,String user,z.caAuth.reports.ReportTransport.View view) {
-        hook.editOriginalEmbeds(DiscordReports.embed(view,reports.config())).setAllowedMentions(List.of()).setComponents(DiscordReports.rows(view,reports.config())).queue(sent -> {
+    private void replyReportPrivately(ReportService currentReports, net.dv8tion.jda.api.interactions.InteractionHook hook,String user,z.caAuth.reports.ReportTransport.View view) {
+        hook.editOriginalEmbeds(DiscordReports.embed(view,currentReports.config())).setAllowedMentions(List.of()).setComponents(DiscordReports.rows(view,currentReports.config())).queue(sent -> {
             for(var evidence:view.evidence()) hook.sendFiles(FileUpload.fromData(evidence.bytes(),evidence.name())).setEphemeral(true).queue();
         },failure -> {
             plugin.getLogger().warning("Discord private report reply failed: "+failure.getClass().getSimpleName());

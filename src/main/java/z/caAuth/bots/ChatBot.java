@@ -19,5 +19,7 @@ public interface ChatBot {
 
     void sendNotice(String bindingId, String text);
 
+    void sendBanNotice(String bindingId, String text);
+
     void sendTitulRequest(String bindingId, TitulRequest request);
 }

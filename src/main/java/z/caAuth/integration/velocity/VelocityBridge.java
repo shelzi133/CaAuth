@@ -5,6 +5,8 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 import org.bukkit.plugin.java.JavaPlugin;
 import z.caAuth.account.AccountManager;
 import z.caAuth.account.BindingType;
@@ -14,10 +16,16 @@ import z.caAuth.config.MainConfig;
 import z.caAuth.login.LoginConfirmationManager;
 import z.caAuth.login.LoginConfirmationManager.ExternalResult;
 
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -37,7 +45,6 @@ public class VelocityBridge {
 
     private HttpServer httpServer;
     private ExecutorService executor;
-    private byte[] secret;
 
     public VelocityBridge(JavaPlugin plugin, MainConfig mainConfig, AuthConfig authConfig,
                           AccountManager accountManager,
@@ -55,7 +62,7 @@ public class VelocityBridge {
         JsonObject handle(JsonObject request) throws Exception;
     }
 
-    public boolean start() {
+    public synchronized boolean start() {
         if (!mainConfig.isVelocityMode()) {
             return false;
         }
@@ -66,7 +73,10 @@ public class VelocityBridge {
             return false;
         }
 
-        secret = settings.secret.getBytes(StandardCharsets.UTF_8);
+        if (!settings.useTls && !isLoopbackHost(settings.host)) {
+            plugin.getLogger().warning("API для Velocity слушает нелокальный адрес " + settings.host + ":" + settings.port
+                    + " без TLS (module.auth.velocity.use-tls: false). Секрет передаётся в открытом виде!");
+        }
 
         try {
             executor = Executors.newCachedThreadPool(runnable -> {
@@ -74,7 +84,14 @@ public class VelocityBridge {
                 thread.setDaemon(true);
                 return thread;
             });
-            httpServer = HttpServer.create(new InetSocketAddress(settings.host, settings.port), 0);
+            InetSocketAddress bind = new InetSocketAddress(settings.host, settings.port);
+            if (settings.useTls) {
+                HttpsServer https = HttpsServer.create(bind, 0);
+                https.setHttpsConfigurator(new HttpsConfigurator(loadSslContext(settings.keystorePath, settings.keystorePassword)));
+                httpServer = https;
+            } else {
+                httpServer = HttpServer.create(bind, 0);
+            }
             httpServer.createContext("/check", endpoint(this::check));
             httpServer.createContext("/bind/code", endpoint(this::bindCode));
             httpServer.createContext("/bind/status", endpoint(this::bindStatus));
@@ -83,16 +100,22 @@ public class VelocityBridge {
             httpServer.createContext("/twink/redeem", endpoint(this::redeemTwink));
             httpServer.setExecutor(executor);
             httpServer.start();
-            plugin.getLogger().info("API для Velocity запущено на " + settings.host + ":" + settings.port);
+            plugin.getLogger().info("API для Velocity запущено на " + settings.host + ":" + settings.port
+                    + (settings.useTls ? " (HTTPS)" : " (HTTP)"));
             return true;
-        } catch (IOException | RuntimeException e) {
+        } catch (Exception e) {
             plugin.getLogger().severe("Не удалось запустить API для Velocity: " + e.getMessage());
             stop();
             return false;
         }
     }
 
-    public void stop() {
+    public synchronized void reload() {
+        stop();
+        start();
+    }
+
+    public synchronized void stop() {
         if (httpServer != null) {
             httpServer.stop(0);
             httpServer = null;
@@ -103,18 +126,46 @@ public class VelocityBridge {
         }
     }
 
+    private static boolean isLoopbackHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase();
+        return h.equals("127.0.0.1") || h.equals("localhost") || h.equals("::1");
+    }
+
+    private static SSLContext loadSslContext(String keystorePath, String keystorePassword) throws Exception {
+        if (keystorePath == null || keystorePath.isBlank()) {
+            throw new IllegalArgumentException("module.auth.velocity.keystore-path не задан при включённом use-tls");
+        }
+        char[] pass = keystorePassword == null ? new char[0] : keystorePassword.toCharArray();
+        String type = keystorePath.toLowerCase().endsWith(".jks") ? "JKS" : "PKCS12";
+        KeyStore ks = KeyStore.getInstance(type);
+        try (InputStream in = Files.newInputStream(Path.of(keystorePath))) {
+            ks.load(in, pass);
+        }
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(ks, pass);
+        SSLContext ssl = SSLContext.getInstance("TLS");
+        ssl.init(kmf.getKeyManagers(), null, null);
+        return ssl;
+    }
+
     private JsonObject check(JsonObject request) {
         UUID uuid = uuid(request);
+        String name = string(request, "name");
         String ip = string(request, "ip");
 
         JsonObject response = new JsonObject();
         response.addProperty("timeoutSeconds", confirmationManager.getTimeoutSeconds());
 
         if (!accountManager.isAccountBound(uuid)) {
-            boolean twinkInvite = twinkService.hasActiveInvite(string(request, "name"));
-            response.addProperty("action", twinkInvite ? "TWINK" : "BIND");
+            boolean twinkInvite = twinkService.hasActiveInvite(name);
+            response.addProperty("hasTwinkInvite", twinkInvite);
+            response.addProperty("suggestTwink", !twinkInvite && accountManager.hasOtherBoundAccountAtIp(uuid, ip));
+            response.addProperty("action", "BIND");
             return response;
         }
+
+        accountManager.updatePlayerName(uuid, name);
 
         BindingType type = accountManager.getBindingType(uuid);
         response.addProperty("type", type != null ? type.getId() : null);
@@ -173,8 +224,9 @@ public class VelocityBridge {
         UUID uuid = uuid(request);
         String name = string(request, "name");
         String ip = string(request, "ip");
+        String requestId = optionalString(request, "requestId");
 
-        ExternalResult result = confirmationManager.requestExternalConfirmation(uuid, name).get();
+        ExternalResult result = confirmationManager.requestExternalConfirmation(uuid, name, requestId).get();
         if (result == ExternalResult.CONFIRMED) {
             stamp(uuid, ip);
         }
@@ -185,7 +237,7 @@ public class VelocityBridge {
     }
 
     private JsonObject cancel(JsonObject request) {
-        confirmationManager.cancelExternal(uuid(request));
+        confirmationManager.cancelExternal(uuid(request), optionalString(request, "requestId"));
 
         JsonObject response = new JsonObject();
         response.addProperty("ok", true);
@@ -193,6 +245,9 @@ public class VelocityBridge {
     }
 
     private boolean needsConfirmation(UUID uuid, String ip) {
+        if (!authConfig.bots.loginConfirmation.enabled) {
+            return false;
+        }
         if (!ip.equals(accountManager.getLastConfirmedIp(uuid))) {
             return true;
         }
@@ -256,8 +311,22 @@ public class VelocityBridge {
     }
 
     private boolean authorized(HttpExchange exchange) {
+        String currentSecret = mainConfig.module.auth.velocity.secret;
+        if (currentSecret == null || currentSecret.isBlank()) {
+            return false;
+        }
         String provided = exchange.getRequestHeaders().getFirst(SECRET_HEADER);
-        return provided != null && MessageDigest.isEqual(provided.getBytes(StandardCharsets.UTF_8), secret);
+        return provided != null && MessageDigest.isEqual(
+                provided.getBytes(StandardCharsets.UTF_8),
+                currentSecret.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private String optionalString(JsonObject request, String key) {
+        if (!request.has(key) || request.get(key).isJsonNull() || !request.get(key).isJsonPrimitive()) {
+            return null;
+        }
+        String value = request.get(key).getAsString();
+        return value.isBlank() ? null : value;
     }
 
     private void respond(HttpExchange exchange, int status, JsonObject body) throws IOException {

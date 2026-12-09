@@ -43,15 +43,41 @@ public class DiscordRoleService {
     public CompletableFuture<Boolean> syncBinding(String discordId, String playerName) {
         CompletableFuture<Boolean> result = new CompletableFuture<>();
         Guild guild = resolveGuild();
-        if (guild == null) {
+        if (guild == null || rolesConfig == null
+                || (!rolesConfig.isEnabled() && !rolesConfig.isChangeNicknameEnabled())) {
             result.complete(false);
             return result;
         }
         guild.retrieveMemberById(discordId).queue(
                 member -> {
-                    applyBindingRole(guild, member);
-                    applyBindingNickname(guild, member, playerName);
-                    result.complete(true);
+                    java.util.List<CompletableFuture<?>> ops = new java.util.ArrayList<>();
+                    if (rolesConfig.isEnabled()) {
+                        String roleId = rolesConfig.getRoleId();
+                        if (roleId != null && !roleId.isEmpty()) {
+                            Role role = guild.getRoleById(roleId);
+                            if (role != null && !member.getRoles().contains(role)) {
+                                ops.add(guild.addRoleToMember(member, role).submit());
+                            }
+                        }
+                    }
+                    if (rolesConfig.isChangeNicknameEnabled() && playerName != null && !playerName.isBlank()) {
+                        String nickname = playerName.length() > 32 ? playerName.substring(0, 32) : playerName;
+                        if (!member.getEffectiveName().equals(nickname)) {
+                            ops.add(guild.modifyNickname(member, nickname).submit());
+                        }
+                    }
+                    if (ops.isEmpty()) {
+                        result.complete(true);
+                        return;
+                    }
+                    CompletableFuture.allOf(ops.toArray(new CompletableFuture[0])).whenComplete((ignored, err) -> {
+                        if (err != null) {
+                            plugin.getLogger().warning("Ошибка синхронизации привязки для " + discordId + ": " + err.getMessage());
+                            result.complete(false);
+                        } else {
+                            result.complete(true);
+                        }
+                    });
                 },
                 error -> {
                     logMemberNotFound(discordId, error);
@@ -68,14 +94,22 @@ public class DiscordRoleService {
         guild.retrieveMemberById(discordId).queue(
                 member -> {
                     if (rolesConfig != null) {
-                        syncGroupRole(guild, member, rolesConfig.getRoleId(), false, "Роль привязки");
-                        syncGroupRole(guild, member, rolesConfig.getActiveRoleId(), false, "Роль активного игрока");
-                        syncGroupRole(guild, member, rolesConfig.getStaffId(), false, "Роль персонала");
-                        for (String group : rolesConfig.getDonateGroups()) {
-                            syncGroupRole(guild, member, rolesConfig.getRoleIdForGroup(group), false, "Донат-роль");
+                        if (rolesConfig.isEnabled()) {
+                            syncGroupRole(guild, member, rolesConfig.getRoleId(), false, "Роль привязки");
                         }
-                        for (String group : rolesConfig.getStaffGroups()) {
-                            syncGroupRole(guild, member, rolesConfig.getStaffRoleIdForGroup(group), false, "Роль должности");
+                        if (rolesConfig.getActivePlayerRole()) {
+                            syncGroupRole(guild, member, rolesConfig.getActiveRoleId(), false, "Роль активного игрока");
+                        }
+                        if (rolesConfig.isStaffRole()) {
+                            syncGroupRole(guild, member, rolesConfig.getStaffId(), false, "Роль персонала");
+                            for (String group : rolesConfig.getStaffGroups()) {
+                                syncGroupRole(guild, member, rolesConfig.getStaffRoleIdForGroup(group), false, "Роль должности");
+                            }
+                        }
+                        if (rolesConfig.isDonateRole()) {
+                            for (String group : rolesConfig.getDonateGroups()) {
+                                syncGroupRole(guild, member, rolesConfig.getRoleIdForGroup(group), false, "Донат-роль");
+                            }
                         }
                         if (rolesConfig.isChangeNicknameEnabled() && member.getNickname() != null) {
                             guild.modifyNickname(member, null).queue(

@@ -100,15 +100,20 @@ public class DiscordSkinsMenu {
     }
 
     public boolean hasPendingPng(String userId) {
+        long now = System.currentTimeMillis();
         PendingPng pending = pendingPng.get(userId);
         if (pending == null) {
             return false;
         }
-        if (pending.expiresAt() < System.currentTimeMillis()) {
+        if (pending.expiresAt() < now) {
             pendingPng.remove(userId, pending);
             return false;
         }
         return true;
+    }
+
+    private void prunePendingPng(long now) {
+        pendingPng.entrySet().removeIf(entry -> entry.getValue().expiresAt() < now);
     }
 
     public void open(ButtonInteractionEvent event, String userId) {
@@ -117,7 +122,8 @@ public class DiscordSkinsMenu {
             return;
         }
         if (!skins.isAvailable()) {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.unavailable)).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.unavailable))
+                    .setEphemeral(event.isFromGuild()).queue();
             return;
         }
         event.editMessageEmbeds(embeds.embed(EmbedType.INFO, botMessages.skins.bot.accountTitle))
@@ -126,7 +132,9 @@ public class DiscordSkinsMenu {
     }
 
     public void sendPngRequest(MessageChannel channel, String userId, UUID account, int slot) {
-        long expiresAt = System.currentTimeMillis() + config.inputTimeoutSeconds * MILLIS_PER_SECOND;
+        long now = System.currentTimeMillis();
+        prunePendingPng(now);
+        long expiresAt = now + config.inputTimeoutSeconds * MILLIS_PER_SECOND;
         pendingPng.put(userId, new PendingPng(account, slot, expiresAt));
         channel.sendMessageEmbeds(embeds.embed(EmbedType.INFO, botMessages.skins.bot.pngPrompt
                         .replace("{slot}", String.valueOf(slot))
@@ -161,7 +169,8 @@ public class DiscordSkinsMenu {
         } else if (action.startsWith(ACTION_DELETE)) {
             withSlot(event, userId, action.substring(ACTION_DELETE.length()), (account, slot) -> askDelete(event, account, slot));
         } else {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.notBound)).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.notBound))
+                    .setEphemeral(event.isFromGuild()).queue();
         }
     }
 
@@ -185,7 +194,7 @@ public class DiscordSkinsMenu {
         }
         String value = event.getValue(MODAL_FIELD) != null ? event.getValue(MODAL_FIELD).getAsString() : "";
         UUID uuid = account.uuid();
-        event.deferReply().queue(hook -> CompletableFuture
+        event.deferReply(event.isFromGuild()).queue(hook -> CompletableFuture
                 .supplyAsync(() -> nick ? skins.setFromNick(uuid, slot, value) : skins.setFromUrl(uuid, slot, value))
                 .thenAccept(result -> sendSaveResult(hook, result.status(), account, slot, nick, value)));
     }
@@ -240,7 +249,8 @@ public class DiscordSkinsMenu {
         }
         SkinService.Account account = skins.account(owner, rawUuid);
         if (account == null) {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.accountNotFound)).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.accountNotFound))
+                    .setEphemeral(event.isFromGuild()).queue();
             return;
         }
         action.run(account);
@@ -255,11 +265,13 @@ public class DiscordSkinsMenu {
         SkinService.Account account = split > 0 ? skins.account(owner, target.substring(0, split)) : null;
         int slot = split > 0 ? parseSlot(target.substring(split + 1)) : -1;
         if (account == null) {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.accountNotFound)).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.accountNotFound))
+                    .setEphemeral(event.isFromGuild()).queue();
             return;
         }
         if (slot < 1 || slot > profileCount()) {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.notFound.replace("{input}", target))).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.notFound.replace("{input}", target)))
+                    .setEphemeral(event.isFromGuild()).queue();
             return;
         }
         action.run(account.uuid(), slot);
@@ -329,7 +341,9 @@ public class DiscordSkinsMenu {
                             .build())
                     .build()).queue();
             case KIND_PNG -> {
-                long expiresAt = System.currentTimeMillis() + config.inputTimeoutSeconds * MILLIS_PER_SECOND;
+                long now = System.currentTimeMillis();
+                prunePendingPng(now);
+                long expiresAt = now + config.inputTimeoutSeconds * MILLIS_PER_SECOND;
                 pendingPng.put(event.getUser().getId(), new PendingPng(account, slot, expiresAt));
                 event.editMessageEmbeds(embeds.embed(EmbedType.INFO, botMessages.skins.bot.pngPrompt
                                 .replace("{slot}", String.valueOf(slot))
@@ -338,7 +352,8 @@ public class DiscordSkinsMenu {
                                 botMessages.skins.bot.backButton)))
                         .queue();
             }
-            default -> event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.notFound)).queue();
+            default -> event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.notFound))
+                    .setEphemeral(event.isFromGuild()).queue();
         }
     }
 
@@ -354,13 +369,17 @@ public class DiscordSkinsMenu {
         skins.remove(account, slot);
         hook.sendMessageEmbeds(embeds.embed(EmbedType.SUCCESS, botMessages.skins.bot.deleted.replace("{slot}", String.valueOf(slot))))
                 .addActionRow(hubButton(account), openMenuButton())
+                .setEphemeral(hook.getInteraction().isFromGuild())
                 .queue();
     }
 
     private void sendSaveResult(InteractionHook hook, SkinService.Status status, SkinService.Account account, int slot,
                                 boolean nick, String value) {
         MessageEmbed embed = resultEmbed(status, slot, nick ? KIND_NICK : KIND_URL, value);
-        hook.sendMessageEmbeds(embed).addActionRow(hubButton(account.uuid()), openMenuButton()).queue();
+        hook.sendMessageEmbeds(embed)
+                .addActionRow(hubButton(account.uuid()), openMenuButton())
+                .setEphemeral(hook.getInteraction().isFromGuild())
+                .queue();
     }
 
     private MessageEmbed resultEmbed(SkinService.Status status, int slot, String kind, String value) {
@@ -393,7 +412,8 @@ public class DiscordSkinsMenu {
     private UUID boundPlayer(ButtonInteractionEvent event, String userId) {
         UUID owner = bindingService.getPlayerByBinding(BindingType.DISCORD, userId);
         if (owner == null) {
-            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.notBound)).queue();
+            event.replyEmbeds(embeds.embed(EmbedType.ERROR, botMessages.skins.bot.notBound))
+                    .setEphemeral(event.isFromGuild()).queue();
         }
         return owner;
     }
@@ -459,7 +479,8 @@ public class DiscordSkinsMenu {
     }
 
     private List<ActionRow> rows(List<Button> buttons, int perRow) {
-        perRow=Math.max(1,Math.min(5,perRow));
+        int minPerRow = (buttons.size() + MAX_ROWS - 1) / MAX_ROWS;
+        perRow = Math.max(1, Math.min(5, Math.max(perRow, minPerRow)));
         List<ActionRow> rows = new ArrayList<>();
         for (int i = 0; i < buttons.size() && rows.size() < MAX_ROWS; i += perRow) {
             rows.add(ActionRow.of(buttons.subList(i, Math.min(i + perRow, buttons.size()))));
@@ -476,7 +497,9 @@ public class DiscordSkinsMenu {
     }
 
     private Button button(String style, String componentId, String label) {
-        return Button.of(parseStyle(style), componentId, label);
+        String safe = (label == null || label.isEmpty()) ? "?"
+                : (label.length() > Button.LABEL_MAX_LENGTH ? label.substring(0, Button.LABEL_MAX_LENGTH - 1) + "…" : label);
+        return Button.of(parseStyle(style), componentId, safe);
     }
 
     private static ButtonStyle parseStyle(String name) {

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'z'
-version = '5.4'
+version = '6.0'
 
 repositories {
     mavenCentral()
@@ -36,11 +36,12 @@ repositories {
 
 dependencies {
     compileOnly 'io.papermc.paper:paper-api:26.3.build.+'
-    implementation "net.dv8tion:JDA:5.3.2"
-    implementation "org.telegram:telegrambots:6.9.7.1"
-    implementation "org.xerial:sqlite-jdbc:3.44.1.0"
+    compileOnly "net.dv8tion:JDA:5.3.2"
+    compileOnly "org.telegram:telegrambots:6.9.7.1"
+    compileOnly "org.xerial:sqlite-jdbc:3.44.1.0"
     compileOnly 'net.luckperms:api:5.4'
     compileOnly('net.flectone.pulse:api:1.14.1') { transitive = false }
+    compileOnly 'org.incendo:cloud-core:2.1.0'
     compileOnly 'net.skinsrestorer:skinsrestorer-api:15.12.6'
     compileOnly files('../CalistoBanking/build/libs/CalistoBanking.jar')
     compileOnly fileTree(dir: '../CaPrivateChunk/build/libs', include: 'CaPrivateChunk-*.jar')
@@ -66,8 +67,6 @@ shadowJar {
     archiveBaseName.set('CaAuth')
     archiveClassifier.set('')
 
-    relocate 'net.dv8tion.jda', 'z.caauth.libs.jda'
-    relocate 'com.fasterxml.jackson', 'z.caauth.libs.jackson'
     relocate 'eu.okaeri.configs', 'z.caauth.libs.okaeri.configs'
     relocate 'revxrsal.commands', 'z.caauth.libs.lamp'
 

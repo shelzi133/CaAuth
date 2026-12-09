@@ -50,7 +50,7 @@ public class ActiveRoleSyncScheduler implements Listener {
         if (!rolesConfig.getActivePlayerRole()) {
             return;
         }
-        if (accountManager.isActiveRoleOverridden(uuid)) {
+        if (accountManager.getActiveRoleState(uuid) != ActiveRoleService.STATE_AUTO) {
             return;
         }
 

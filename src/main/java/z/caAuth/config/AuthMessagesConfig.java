@@ -44,6 +44,7 @@ public class AuthMessagesConfig extends OkaeriConfig {
     }
 
     public static class Binding extends OkaeriConfig {
+        public String twinkSuggestion = "С этого IP уже привязан аккаунт. Если он ваш, можете добавить новый ник как твинк или продолжить обычную привязку.";
         public String instructions = "Для привязки аккаунта:";
         public String discord = "-> Дс: зайдите на сервер Дискорд и напишите боту в Личку";
         public String telegram = "-> Телега: напишите боту в тг. Юз";
@@ -97,6 +98,8 @@ public class AuthMessagesConfig extends OkaeriConfig {
     public static class CaauthInfo extends OkaeriConfig {
         public String title = "Информация об игроке: {player}";
         public String separator = "------------------------------------------";
+        public String mainAccount = "Твинк: Основной";
+        public String twinkAccount = "Твинк: Твинк ({owner})";
         public String uuid = "UUID: {uuid}";
         public String nick = "Ник: {nick}";
         public String ip = "IP адрес: {ip}";

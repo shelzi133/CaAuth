@@ -91,37 +91,63 @@ public class CaAuthCommand {
     @CommandPermission("caauth.admin")
     public void reload(BukkitCommandActor actor) {
         CommandSender sender = actor.sender();
+        var failed = new java.util.ArrayList<String>();
 
         try {
             reloadFlectone.run();
-        } catch (IllegalStateException error) {
+        } catch (RuntimeException error) {
             plugin.getLogger().log(java.util.logging.Level.WARNING, "Ошибка загрузки настроек FlectonePulse", error);
-            sender.sendMessage(authMessagesConfig.getErrorPrefix() + error.getMessage());
-            return;
+            failed.add("module/flectonepulse/*");
         }
-        boolean authReloaded = authConfig.reload();
-        boolean skinsReloaded = skinsConfig.reload();
-        boolean skinsMessagesReloaded = skinsBotMessages.reload();
-        reportService.reload(ConfigLoader.load(plugin, ReportsConfig.class, "reports/reports.yml"));
-
-        boolean messagesReloaded = authMessagesConfig.reload();
-        telegramBotMessages.reload();
-        discordBotMessages.reload();
-        rolesConfig.reload();
-        boolean mainReloaded = mainConfig.reload();
-        boolean privateReloaded = botManager.reloadPrivateMessages();
-        var failed = new java.util.ArrayList<String>();
-        if (!mainReloaded) failed.add("config.yml");
-        if (!authReloaded) failed.add("module/auth/auth-config.yml");
-        if (!messagesReloaded) failed.add("messages.yml");
-        if (!skinsReloaded) failed.add("module/skins/skins-config.yml");
-        if (!skinsMessagesReloaded) failed.add("настройки сообщений ботов");
-        if (!privateReloaded) failed.add("module/privates/privates-messages.yml");
+        if (!safeReload(authConfig::reload, "module/auth/auth-config.yml")) failed.add("module/auth/auth-config.yml");
+        if (!safeReload(skinsConfig::reload, "module/skins/skins-config.yml")) failed.add("module/skins/skins-config.yml");
+        if (!safeReload(skinsBotMessages::reload, "настройки сообщений ботов")) failed.add("настройки сообщений ботов");
+        try {
+            reportService.reload(ConfigLoader.load(plugin, ReportsConfig.class, "reports/reports.yml"));
+        } catch (RuntimeException error) {
+            plugin.getLogger().log(java.util.logging.Level.WARNING, "Ошибка загрузки настроек репортов", error);
+            failed.add("module/reports/*");
+        }
+        if (!safeReload(authMessagesConfig::reload, "messages.yml")) failed.add("messages.yml");
+        try {
+            telegramBotMessages.reload();
+        } catch (RuntimeException error) {
+            plugin.getLogger().log(java.util.logging.Level.WARNING, "Ошибка перезагрузки TelegramBotMessages", error);
+            failed.add("telegram-bot-messages");
+        }
+        try {
+            discordBotMessages.reload();
+        } catch (RuntimeException error) {
+            plugin.getLogger().log(java.util.logging.Level.WARNING, "Ошибка перезагрузки DiscordBotMessages", error);
+            failed.add("discord-bot-messages");
+        }
+        try {
+            rolesConfig.reload();
+        } catch (RuntimeException error) {
+            plugin.getLogger().log(java.util.logging.Level.WARNING, "Ошибка перезагрузки roles.yml", error);
+            failed.add("roles.yml");
+        }
+        if (!safeReload(mainConfig::reload, "config.yml")) failed.add("config.yml");
+        if (!safeReload(botManager::reloadPrivateMessages, "module/privates/privates-messages.yml")) {
+            failed.add("module/privates/privates-messages.yml");
+        }
+        if (plugin instanceof z.caAuth.CaAuth caAuth) {
+            caAuth.onConfigReloaded();
+        }
         if (failed.isEmpty()) {
             sender.sendMessage(authMessagesConfig.getConfigReloaded());
         } else {
             sender.sendMessage(authMessagesConfig.getErrorPrefix()
                     + "Не удалось перезагрузить: " + String.join(", ", failed));
+        }
+    }
+
+    private boolean safeReload(java.util.function.BooleanSupplier task, String label) {
+        try {
+            return task.getAsBoolean();
+        } catch (RuntimeException error) {
+            plugin.getLogger().log(java.util.logging.Level.WARNING, "Ошибка перезагрузки " + label, error);
+            return false;
         }
     }
 
@@ -209,10 +235,17 @@ public class CaAuthCommand {
     @CommandPermission("caauth.admin")
     public void info(BukkitCommandActor actor, OfflinePlayer target) {
         CommandSender sender = actor.sender();
-        UUID uuid = target.getUniqueId();
+        String targetName = target.getName();
+        UUID fallbackUuid = target.getUniqueId();
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            UUID resolved = targetName != null ? accountManager.getBoundPlayerByName(targetName) : null;
+            UUID uuid = resolved != null ? resolved : fallbackUuid;
+            boolean bound = accountManager.isAccountBound(uuid);
+            String storedName = accountManager.getPlayerName(uuid);
             String binding = resolveBindingDisplay(uuid);
-            plugin.getServer().getScheduler().runTask(plugin, () -> showPlayerInfo(sender, target, binding));
+            String twink = resolveTwinkDisplay(uuid);
+            OfflinePlayer effective = uuid.equals(fallbackUuid) ? target : Bukkit.getOfflinePlayer(uuid);
+            plugin.getServer().getScheduler().runTask(plugin, () -> showPlayerInfo(sender, effective, storedName, bound, binding, twink));
         });
     }
 
@@ -291,8 +324,10 @@ public class CaAuthCommand {
                 }
 
                 String binding = resolveBindingDisplay(uuid);
+                String twink = resolveTwinkDisplay(uuid);
+                String storedName = accountManager.getPlayerName(uuid);
                 OfflinePlayer target = Bukkit.getOfflinePlayer(uuid);
-                plugin.getServer().getScheduler().runTask(plugin, () -> showPlayerInfo(sender, target, binding));
+                plugin.getServer().getScheduler().runTask(plugin, () -> showPlayerInfo(sender, target, storedName, true, binding, twink));
             } catch (Exception e) {
                 plugin.getLogger().warning("Ошибка поиска аккаунта бота: " + e);
                 sender.sendMessage(authMessagesConfig.getBotsActionError(bot, e.getMessage()));
@@ -300,12 +335,22 @@ public class CaAuthCommand {
         });
     }
 
-    private void showPlayerInfo(CommandSender sender, OfflinePlayer target, String binding) {
+    private String resolveTwinkDisplay(UUID uuid) {
+        UUID owner = accountManager.getOwner(uuid);
+        if (owner == null) return z.caAuth.util.Colors.colorize(authMessagesConfig.caauthInfo.mainAccount);
+        String name = accountManager.getPlayerName(owner);
+        if (name == null || name.isBlank()) name = Bukkit.getOfflinePlayer(owner).getName();
+        return z.caAuth.util.Colors.colorize(authMessagesConfig.caauthInfo.twinkAccount.replace("{owner}",
+                name == null ? owner.toString() : name));
+    }
+
+    private void showPlayerInfo(CommandSender sender, OfflinePlayer target, String storedName, boolean knownInDb, String binding, String twink) {
         Player onlinePlayer = target.getPlayer();
 
-        String displayName = target.getName() != null ? target.getName() : target.getUniqueId().toString();
+        String displayName = target.getName() != null ? target.getName()
+                : (storedName != null && !storedName.isBlank() ? storedName : target.getUniqueId().toString());
 
-        if (onlinePlayer == null && !target.hasPlayedBefore()) {
+        if (onlinePlayer == null && !target.hasPlayedBefore() && !knownInDb) {
             sender.sendMessage(authMessagesConfig.getPlayerNeverPlayed(displayName));
             return;
         }
@@ -344,6 +389,7 @@ public class CaAuthCommand {
         sender.sendMessage(authMessagesConfig.getCaauthInfoClient(client));
         sender.sendMessage(authMessagesConfig.getCaauthInfoPlaytime(playtime));
         sender.sendMessage(authMessagesConfig.getCaauthInfoBinding(binding));
+        sender.sendMessage(twink);
         sender.sendMessage(authMessagesConfig.getCaauthInfoSeparator());
     }
 

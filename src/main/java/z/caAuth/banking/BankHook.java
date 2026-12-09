@@ -58,11 +58,26 @@ final class BankHook {
     }
 
     static Quote transfer(JavaPlugin plugin, UUID owner, String cardId, int amount, String source) {
+        return transfer(plugin, owner, cardId, amount, null, source);
+    }
+
+    static Quote transfer(JavaPlugin plugin, UUID owner, String cardId, int amount, double expectedFeePercent, String source) {
+        return transfer(plugin, owner, cardId, amount, Double.valueOf(expectedFeePercent), source);
+    }
+
+    private static Quote transfer(JavaPlugin plugin, UUID owner, String cardId, int amount,
+                                  Double expectedFeePercent, String source) {
         Quote quote = quote(plugin, owner, cardId, amount);
         if (quote.status() != Status.OK) {
             return quote;
         }
+        if (expectedFeePercent != null && Double.compare(quote.feePercent(), expectedFeePercent) != 0) {
+            return failed(Status.ERROR);
+        }
         BankingAPI api = api(plugin);
+        if (api == null) {
+            return failed(Status.UNAVAILABLE);
+        }
         BankingAPI.CardInfo target = api.findCard(cardId);
         if (target == null) {
             return failed(Status.RECIPIENT_NOT_FOUND);
